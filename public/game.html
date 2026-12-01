@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="description" content="Token Catcher: a tiny arcade game by Bhanu Pratap Rana. Catch RAG tokens, dodge hallucinations.">
+<meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Token Catcher | Bhanu Pratap Rana</title>
 <style>
@@ -26,12 +28,13 @@ a{color:var(--amber)}
 <script>
 (()=>{
 const cv=document.getElementById('c'),cx=cv.getContext('2d');
-const W=cv.width,H=cv.height;
+if(!cx.roundRect){cx.roundRect=function(x,y,w,h,r){this.moveTo(x+r,y);this.arcTo(x+w,y,x+w,y+h,r);this.arcTo(x+w,y+h,x,y+h,r);this.arcTo(x,y+h,x,y,r);this.arcTo(x,y,x+w,y,r);this.closePath()}}
+const W=cv.width,H=cv.height;const dpr=Math.min(window.devicePixelRatio||1,2);cv.width=W*dpr;cv.height=H*dpr;cx.scale(dpr,dpr);
 const GOOD=['RAG','LLM','FastAPI','Hindi','vector','agent','embed','Groq','OCR','prompt','CrewAI','Supabase','pgvector','Docker','React'];
 const BAD=['hallucination','overfit','null','404','drift','bias'];
 let best=0;try{best=+localStorage.getItem('tc_best')||0}catch(e){}
 document.getElementById('bs').textContent=best;
-let st='idle',score,lives,items,px,pw,t,spawn,speed,keys={},parts;
+let lock=0,st='idle',score,lives,items,px,pw,t,spawn,speed,keys={},parts;
 const bar={y:H-46,h:14};
 function reset(){score=0;lives=3;items=[];px=W/2;pw=96;t=0;spawn=0;speed=2.2;parts=[];hud()}
 function hud(){document.getElementById('sc').textContent=score;document.getElementById('lv').textContent=lives}
@@ -52,10 +55,10 @@ function step(){
   else if(it.y>H+20&&!it.dead){it.dead=1;}}
  items=items.filter(i=>!i.dead&&i.y<H+20);
  for(const p of parts){p.x+=p.vx;p.y+=p.vy;p.l--}parts=parts.filter(p=>p.l>0);
- if(lives<=0){st='over';if(score>best){best=score;try{localStorage.setItem('tc_best',best)}catch(e){}document.getElementById('bs').textContent=best}}
+ if(lives<=0){st='over';lock=performance.now()+700;if(score>best){best=score;try{localStorage.setItem('tc_best',best)}catch(e){}document.getElementById('bs').textContent=best}}
 }
 function draw(){
- cx.clearRect(0,0,W,H);
+ cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,W,H);
  for(let r=0;r<12;r++)for(let c=0;c<9;c++){const x=c*62+(r%2?31:0)+10,y=r*56+20;hex(x,y,26,null,'rgba(91,124,255,'+(.06+.05*Math.sin((t+r*9+c*5)/40))+')')}
  for(const it of items){
   const col=it.bad?'#ff5d6c':'#f5a524';
@@ -70,18 +73,20 @@ function draw(){
  cx.textAlign='center';
  if(st!=='run'){cx.fillStyle='rgba(11,16,32,.78)';cx.fillRect(0,0,W,H);
   cx.fillStyle='#e8ecff';cx.font='700 30px Georgia,serif';
-  cx.fillText(st==='over'?'Game over':'Token Catcher',W/2,H/2-30);
+  cx.fillText(st==='over'?'Game over':st==='paused'?'Paused':'Token Catcher',W/2,H/2-30);
   cx.font='16px ui-sans-serif,system-ui';cx.fillStyle='#9db0ff';
   if(st==='over')cx.fillText('Score '+score+'   Best '+best,W/2,H/2+4);
-  cx.fillText(st==='over'?'Tap or press Space to play again':'Tap or press Space to start',W/2,H/2+34)}
+  cx.fillText(st==='over'?'Tap or press Space to play again':st==='paused'?'Tap or press Space to resume':'Tap or press Space to start',W/2,H/2+34)}
 }
 function loop(){if(st==='run')step();draw();requestAnimationFrame(loop)}
-function start(){if(st!=='run'){reset();st='run'}}
-addEventListener('keydown',e=>{keys[e.key]=true;if(e.code==='Space'){e.preventDefault();start()}});
-addEventListener('keyup',e=>{keys[e.key]=false});
+function start(){if(st!=='run'&&performance.now()>lock){reset();st='run';keys={}}}
+addEventListener('keydown',e=>{keys[e.key.length===1?e.key.toLowerCase():e.key]=true;if(e.key.startsWith('Arrow'))e.preventDefault();if(e.code==='Space'){e.preventDefault();if(st==='paused')st='run';else start()}});
+addEventListener('keyup',e=>{keys[e.key.length===1?e.key.toLowerCase():e.key]=false});
+addEventListener('blur',()=>{keys={};if(st==='run')st='paused'});
+document.addEventListener('visibilitychange',()=>{keys={};if(document.hidden&&st==='run')st='paused'});
 function move(e){const r=cv.getBoundingClientRect();const p=e.touches?e.touches[0]:e;px=(p.clientX-r.left)/r.width*W}
 cv.addEventListener('mousemove',move);cv.addEventListener('touchmove',e=>{e.preventDefault();move(e)},{passive:false});
-cv.addEventListener('touchstart',e=>{move(e);start()},{passive:true});cv.addEventListener('click',start);
+cv.addEventListener('touchstart',e=>{move(e);start()},{passive:true});cv.addEventListener('click',()=>{st==='paused'?st='run':start()});
 reset();loop();
 })();
 </script>
