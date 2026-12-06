@@ -20,7 +20,7 @@ export function CopyEmail({ email }: Readonly<{ email: string }>) {
           /* clipboard blocked: the address is on screen to select */
         }
       }}
-      className="tap inline-flex items-center justify-center gap-1.5 rounded-md text-[15px] text-muted hover:text-ink"
+      className="tap inline-flex items-center justify-center gap-1.5 rounded-md text-meta text-muted hover:text-ink"
     >
       {copied ? (
         <Check size={17} aria-hidden="true" />

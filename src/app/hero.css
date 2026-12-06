@@ -25,10 +25,12 @@
   }
 
   /* Short phones (iPhone SE and the like): a shorter band keeps the call to
-     action inside the visible area under Safari's toolbars. */
+     action inside the visible area under Safari's toolbars. 150px floor (not
+     170): the identity block is two lines since the role and designation
+     split, and the band gives that line back. */
   @media (max-height: 760px) {
     .hero-stage {
-      height: clamp(170px, 28svh, 240px);
+      height: clamp(150px, 28svh, 240px);
     }
   }
 
@@ -113,6 +115,179 @@
     translate: calc(-100% - 12px) 16px;
   }
 
+  /* ---------- Side stage (SideStage.tsx) ---------------------------------
+
+     Laptops with a free gutter right of the reading column: once the hero
+     has left, the core rests here instead of fading out. It is drawn on the
+     fixed canvas behind the page; this element only gives it a caption and
+     a Hide control. core-stage.ts sideStageBox decides the box (set inline:
+     left, top, width, and --side-stage-h for its height); below 216px of
+     gutter there is none, so a 1280px laptop and every phone never see it.
+     Above the page (the shell is 1) so the control takes the pointer, under
+     the copilot window (40). Out of reach until the stage shows. */
+  .side-stage {
+    position: fixed;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      opacity 0.2s ease-out,
+      visibility 0s 0.2s;
+  }
+
+  /* It fades in as the core's flight lands (about 450ms, core-stage.ts). */
+  .side-stage[data-shown="true"] {
+    opacity: 1;
+    visibility: visible;
+    transition:
+      opacity 0.3s ease-out 0.25s,
+      visibility 0s;
+  }
+
+  /* Motion paused on the page (the hero's control): it is simply there. */
+  .side-stage[data-still="true"] {
+    transition: none;
+  }
+
+  /* The core's own box: nothing in the DOM, the canvas shows through. */
+  .side-stage-space {
+    height: var(--side-stage-h, 0px);
+  }
+
+  /* The caption and the control under it. core-stage.ts keeps this much
+     clear above the launcher (SIDE_CAPTION_PX; the test holds the two
+     together): three 18px lines at the narrowest, 8px above, a 44px control. */
+  .side-stage-words {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    max-height: 108px;
+    padding-top: 8px;
+  }
+
+  .side-stage-caption {
+    margin: 0;
+    color: var(--ink-3, var(--muted));
+    font-size: var(--fs-subhead, 13px);
+    line-height: 1.4;
+    text-align: center;
+    text-wrap: balance;
+  }
+
+  /* Hidden by the visitor: the caption keeps its room, so the control that
+     brings the stage back stays where "Hide" was pressed. */
+  .side-stage[data-hidden="true"] .side-stage-caption {
+    visibility: hidden;
+  }
+
+  .side-stage-toggle {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-2, var(--muted));
+    font: inherit;
+    font-size: var(--fs-subhead, 13px);
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    text-decoration-color: var(--control);
+    cursor: pointer;
+    pointer-events: auto;
+  }
+
+  @media (hover: hover) {
+    .side-stage-toggle:hover {
+      color: var(--ink);
+      text-decoration-color: var(--mark-cool, var(--ink));
+    }
+  }
+
+  @media print {
+    .side-stage {
+      display: none;
+    }
+  }
+
+  /* ---------- The row being read -------------------------------------------
+
+     While the side stage shows a cell raised, SideStage sets data-reading on
+     that cell's home (a project or role row, a section, the "Smaller public
+     work" line, the footer's contact line), and the home's title gets a 2px
+     tick: the DOM half of the link between the row and its cell. Cool, like
+     the section's light in the core; warm stays what the copilot touched.
+     Only ever set where the side stage shows, so never on phones. */
+  li[data-reading] h3,
+  section[data-reading] > .section-title,
+  p[data-reading],
+  footer[data-reading] {
+    position: relative;
+  }
+
+  li[data-reading] h3::before,
+  section[data-reading] > .section-title::before,
+  p[data-reading]::before,
+  footer[data-reading]::before {
+    content: "";
+    position: absolute;
+    left: -14px;
+    top: var(--reading-tick-top, 0.06em);
+    width: 2px;
+    height: 1em;
+    border-radius: 1px;
+    background: var(--mark-cool, var(--scene-mist));
+    transform-origin: 50% 50%;
+    animation: reading-tick-in 0.24s ease-out 1;
+  }
+
+  /* Body text has taller lines than a title: centre the tick on the first. */
+  p[data-reading] {
+    --reading-tick-top: 0.28em;
+  }
+
+  /* The footer's line: 1rem of padding, then 44px rows centred on the text. */
+  footer[data-reading] {
+    --reading-tick-top: calc(1rem + 22px - 0.5em);
+  }
+
+  /* Motion paused on the page: the tick is simply there. */
+  li[data-reading="still"] h3::before,
+  section[data-reading="still"] > .section-title::before,
+  p[data-reading="still"]::before,
+  footer[data-reading="still"]::before {
+    animation: none;
+  }
+
+  @keyframes reading-tick-in {
+    from {
+      opacity: 0;
+      transform: scaleY(0.4);
+    }
+  }
+
+  @media (forced-colors: active) {
+    li[data-reading] h3::before,
+    section[data-reading] > .section-title::before,
+    p[data-reading]::before,
+    footer[data-reading]::before {
+      background: Highlight;
+    }
+  }
+
+  @media print {
+    li[data-reading] h3::before,
+    section[data-reading] > .section-title::before,
+    p[data-reading]::before,
+    footer[data-reading]::before {
+      display: none;
+    }
+  }
+
   .hero-copy {
     position: relative;
     z-index: 1;
@@ -169,23 +344,38 @@
     color: color-mix(in oklab, var(--ink) 62%, var(--scene-edge));
   }
 
-  /* Role and current employer, right under the name: what a recruiter
-     screens on first. Ink, not muted. One sentence ("<title> at
-     Kendriya Hindi Sansthan, Agra", the current title and the city), no
-     separator glyph; on narrow phones it wraps like any sentence. */
+  /* Identity, right under the name: what a recruiter screens on first. Two
+     lines in the same order as the link-preview card and the metadata
+     (knowledge.ts `identity`): what he works as (600, ink), then the official
+     designation, employer and city (secondary ink, a step smaller). */
   .hero-role {
     /* +5px: the Devanagari line's descending vowel signs (the ु of भानु)
        would otherwise crowd the role line. */
     margin-top: calc(0.5rem + 5px);
     font-size: 16px;
-    font-weight: 500;
     line-height: 1.35;
-    text-wrap: balance;
     color: var(--ink);
   }
 
-  .hero-role-title {
-    font-weight: 650;
+  .hero-role-line {
+    display: block;
+    font-weight: 600;
+  }
+
+  .hero-position {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.9375em;
+    font-weight: 500;
+    line-height: 1.35;
+    color: var(--ink-2, var(--muted));
+  }
+
+  /* Each part stays whole while it fits, so the line breaks after the
+     designation's comma (balance used to split "Computer / Assistant"). A
+     part still wraps inside itself on a ~320px screen, so nothing overflows. */
+  .hero-position-part {
+    display: inline-block;
   }
 
   @container page (min-width: 30rem) {
@@ -242,6 +432,11 @@
     padding-inline: 16px 20px;
     background: var(--ink);
     color: var(--ground);
+    /* The same door as the launcher: its hex glyph, and a 1px accent ring
+       (set off by a ground-coloured gap) where the launcher has its rim. */
+    box-shadow:
+      0 0 0 2px var(--ground),
+      0 0 0 3px var(--mark-accent, var(--accent));
     cursor: pointer;
     transition:
       background-color 0.15s ease-out,
@@ -443,8 +638,10 @@
     background: var(--control);
   }
 
+  /* A state mark (the copilot is lighting notes): the mark accent, >= 3:1
+     on the ground in both themes. */
   .hero-live-mark[data-lit="true"] {
-    background: var(--accent);
+    background: var(--mark-accent, var(--accent));
     animation: live-pulse 2.4s ease-in-out infinite;
   }
 
@@ -507,6 +704,62 @@
     display: flex;
     align-items: center;
     gap: 0.25rem;
+  }
+
+  /* Narrow phones: the row takes two lines either way (one line needs about
+     427px), so the email and its Copy get line 1 and LinkedIn and GitHub
+     share line 2, instead of GitHub alone under the rest. A viewport query,
+     so the threshold does not depend on .page's padding. */
+  @media (max-width: 29.99rem) {
+    .hero-link-email {
+      flex-basis: 100%;
+    }
+  }
+
+  /* Phones and tablets (the header lists the sections from lg): a grid of
+     44px chips, so no link is left alone on a second line and the block
+     reads as navigation, not as a fourth row of contact links. */
+  .hero-sections {
+    margin-top: 0.75rem;
+  }
+
+  .hero-sections ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  @container page (min-width: 30rem) {
+    .hero-sections ul {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  .hero-section-chip {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding-inline: 0.75rem;
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--surface-1, var(--surface)) 70%, transparent);
+    font-size: var(--fs-meta);
+    color: var(--ink);
+    text-align: center;
+    text-shadow: none;
+  }
+
+  @media (hover: hover) {
+    .hero-section-chip:hover {
+      border-color: var(--control);
+    }
+  }
+
+  @media (forced-colors: active) {
+    .hero-section-chip {
+      border-color: CanvasText;
+    }
   }
 
   /* ---------- Split layout (page container >= 56rem) --------------------- */
@@ -592,16 +845,20 @@
       font-size: 17px;
     }
 
-    /* Short laptop screens: the starter keeps one line and the email moves
-       out of the link row (the footer's contact line still has it), so the
-       call to action stays above the fold. */
+    /* Short laptop screens: the call to action stays above the fold, and at
+       1366x768 the whole contact row (email first) does too. The starter
+       keeps two lines: one cut the question mid-phrase, and two cost under
+       1px here (2 x 22.4px against the 44px tap-row minimum). The note
+       count stays beside the question's last line (base starter rules). */
     @media (max-height: 799px) {
       .hero-live {
-        --lines: 1;
+        --lines: 2;
+        margin-top: 0.375rem;
       }
 
-      /* One line: the base starter rules already ellipsise the question
-         and keep the note count whole. */
+      .hero-links {
+        margin-top: 0.25rem;
+      }
 
       /* The pause control keeps only "Pause" (never icon-only; its name
          stays "Pause motion"), giving the question that width. */
@@ -614,8 +871,34 @@
         white-space: nowrap;
       }
 
-      .hero-link-email {
-        display: none;
+      /* The identity block's second line is paid for here (with the
+         smaller badge below), so the CTA stays in view at 1280x632. */
+      .hero-statement {
+        margin-top: 1rem;
+      }
+
+      .hero-cta {
+        margin-top: 1.25rem;
+      }
+    }
+
+    /* Tall laptop windows: a two-line question used to leave its note count
+       floating at the far end of the wrapped line (a wrapped box is as wide
+       as the column). The count goes under the question instead, as on
+       phones; the extra line is affordable at this height. */
+    @media (min-height: 800px) {
+      .hero-live {
+        --lines: 3;
+      }
+
+      .hero-live-ask .hero-live-text {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+
+      .hero-live-ask-q {
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
       }
     }
   }
@@ -700,6 +983,10 @@
         font-size: 15px;
       }
 
+      .hero-position {
+        margin-top: 0;
+      }
+
       .hero-statement {
         margin-top: 0.75rem;
         font-size: 18px;
@@ -717,14 +1004,28 @@
      the CTA keeps its fold budget: ~173px at 1440x900, ~161px at 1366x768,
      capped at 184px; short windows get a smaller one. */
   @container page (min-width: 56rem) {
+    /* 20px to the name: at 12-14px the portrait read as stuck to it. */
     .hero-badge {
       --hex-portrait-w: clamp(140px, min(12vw, 21svh), 184px);
-      margin-bottom: 14px;
+      margin-bottom: 20px;
     }
 
+    /* 768-799px tall (1366x768): a little smaller than 21svh would give
+       (~138px, not ~161px), which pays for the contact row under the
+       starter, so email, LinkedIn and GitHub all show in the first view. */
+    @media (max-height: 799px) {
+      .hero-badge {
+        --hex-portrait-w: clamp(128px, min(12vw, 18svh), 184px);
+        margin-bottom: 16px;
+      }
+    }
+
+    /* 112px, not 128: the identity block's second line (the designation
+       wraps at this column width) costs about the height this saves, so the
+       CTA keeps its place above the fold at 1366x768. */
     @media (max-height: 760px) {
       .hero-badge {
-        --hex-portrait-w: 128px;
+        --hex-portrait-w: 112px;
         margin-bottom: 8px;
       }
     }

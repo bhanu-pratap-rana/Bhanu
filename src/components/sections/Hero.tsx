@@ -5,7 +5,7 @@ import { CopyEmail } from "@/components/site/CopyEmail";
 import { HeroStageFallback } from "@/components/sections/HeroStageFallback";
 import { HexPortrait } from "@/components/site/HexPortrait";
 import { eczarDeva } from "@/components/sections/hero-fonts";
-import { currentRole, profile } from "@/lib/knowledge";
+import { identity, profile } from "@/lib/knowledge";
 import { sectionLinks } from "@/lib/site";
 
 /**
@@ -46,12 +46,20 @@ export function Hero() {
           </p>
         </div>
 
+        {/* Two lines, the same pair and order as the link-preview card and the
+            metadata (knowledge.ts identity): what he works as, then the
+            official designation, employer and city. */}
         <p className="hero-role">
-          {/* The resume title at the current employer, and its city, so his
-              location is in the first viewport (knowledge.ts). */}
-          <span className="hero-role-title">{currentRole.title}</span> at{" "}
-          {currentRole.org}
-          {currentRole.city ? `, ${currentRole.city}` : null}
+          <span className="hero-role-line">{identity.positioning}</span>
+          {/* Both lines are display:block; this keeps them two sentences
+              when copied, in reader modes and for screen readers. */}
+          <span className="sr-only">. </span>
+          {/* Two inline-block parts so line 2 breaks after the comma, never
+              inside the designation; the copied text stays identity.position. */}
+          <span className="hero-position">
+            <span className="hero-position-part">{identity.designation},</span>{" "}
+            <span className="hero-position-part">{identity.place}</span>
+          </span>
         </p>
 
         <p className="hero-statement">{profile.statement}</p>
@@ -60,16 +68,17 @@ export function Hero() {
 
         <HeroLive />
 
+        {/* Contact in the site's one order: email, LinkedIn, GitHub (the
+            footer adds Resume; the header carries it here). */}
         <ul className="hero-links">
-          <li>
+          <li className="hero-link-email">
             <a
-              href={profile.github}
-              target="_blank"
-              rel="noreferrer noopener"
+              href={`mailto:${profile.email}`}
               className="link tap inline-flex items-center"
             >
-              GitHub
+              {profile.email}
             </a>
+            <CopyEmail email={profile.email} />
           </li>
           <li>
             <a
@@ -81,26 +90,24 @@ export function Hero() {
               LinkedIn
             </a>
           </li>
-          <li className="hero-link-email">
+          <li>
             <a
-              href={`mailto:${profile.email}`}
+              href={profile.github}
+              target="_blank"
+              rel="noreferrer noopener"
               className="link tap inline-flex items-center"
             >
-              {profile.email}
+              GitHub
             </a>
-            <CopyEmail email={profile.email} />
           </li>
         </ul>
 
         {/* Until the header shows its section links (lg, SiteHeader). */}
-        <nav aria-label="Sections" className="mt-2 lg:hidden">
-          <ul className="flex flex-wrap gap-x-5 text-[15px]">
+        <nav aria-label="Sections" className="hero-sections lg:hidden">
+          <ul>
             {sectionLinks.map((link) => (
               <li key={link.href}>
-                <Link
-                  href={link.href}
-                  className="link tap inline-flex items-center text-muted"
-                >
+                <Link href={link.href} className="hero-section-chip">
                   {link.label}
                 </Link>
               </li>

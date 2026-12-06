@@ -22,7 +22,21 @@
   }
 
   .hex-glyph-cell[data-on="true"] {
-    stroke: var(--accent);
+    stroke: var(--mark-accent, var(--accent));
+  }
+
+  /* The launcher's centre cell is the visit cell: lit only while a visit
+     suggestion is live, arriving with one scale-in (no loop). */
+  .hex-glyph-cell[data-visit="true"] {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: visit-cell-in 300ms cubic-bezier(0.2, 0.7, 0.2, 1) 1;
+  }
+
+  @keyframes visit-cell-in {
+    from {
+      transform: scale(0.4);
+    }
   }
 
   @media (forced-colors: active) {
@@ -201,9 +215,11 @@
       drop-shadow(0 2px 3px rgb(12 20 48 / 0.12));
   }
 
+  /* The rim is the button's only edge against the ground (the surface is
+     about 1.1:1 on it in light), so it takes the state-mark accent. */
   .launcher-rim {
     fill: var(--surface);
-    stroke: var(--accent);
+    stroke: var(--mark-accent, var(--accent));
     stroke-width: 2;
     vector-effect: non-scaling-stroke;
   }
@@ -211,7 +227,7 @@
   /* Answer ready while closed: one pulse of the rim, then a dot that stays. */
   .launcher-pulse {
     fill: none;
-    stroke: var(--accent);
+    stroke: var(--mark-accent, var(--accent));
     stroke-width: 2;
     vector-effect: non-scaling-stroke;
     opacity: 0;
@@ -241,7 +257,7 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--accent);
+    background: var(--mark-accent, var(--accent));
     box-shadow: 0 0 0 2px var(--surface);
     opacity: 0;
     transform: scale(0.5);
@@ -250,7 +266,11 @@
       transform 200ms ease-out;
   }
 
-  .copilot-launcher[data-mode="ready"] .launcher-dot {
+  /* The same dot says "a visit suggestion waits inside" where the label has
+     no room (phones, and laptops whose gutter is too narrow); the centre
+     cell lights with it. */
+  .copilot-launcher[data-mode="ready"] .launcher-dot,
+  .copilot-launcher[data-visit="dot"] .launcher-dot {
     opacity: 1;
     transform: none;
   }
@@ -420,7 +440,7 @@
   .launcher-chip-body {
     inset: 0;
     overflow: hidden;
-    border: 2px solid var(--accent);
+    border: 2px solid var(--mark-accent, var(--accent));
     background: var(--surface);
     box-shadow:
       0 10px 22px -8px rgb(0 0 0 / 0.55),
@@ -467,6 +487,23 @@
     text-overflow: ellipsis;
   }
 
+  /* A visit suggestion's suffix fades in after the name ("Ask my copilot ·
+     <cue>"); the capsule's width is not animated. */
+  .launcher-chip-visit {
+    animation: launcher-visit-in 220ms ease-out 1;
+  }
+
+  @keyframes launcher-visit-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  .copilot-launcher[data-still] .launcher-chip-visit,
+  .copilot-launcher[data-still] .hex-glyph-cell[data-visit="true"] {
+    animation: none;
+  }
+
   /* Reduced motion, or motion paused on the page: the capsule only fades,
      and the press does not scale. */
   .copilot-launcher[data-still] .launcher-chip {
@@ -496,7 +533,9 @@
       transition: none;
     }
 
-    .copilot-launcher[data-mode="ready"] .launcher-pulse {
+    .copilot-launcher[data-mode="ready"] .launcher-pulse,
+    .launcher-chip-visit,
+    .hex-glyph-cell[data-visit="true"] {
       animation: none;
     }
   }
@@ -572,9 +611,13 @@
     overscroll-behavior: contain;
     border: 1px solid var(--hairline);
     border-radius: 16px;
+    /* Glass with its top highlight line (plan-v9 F5). It floats over the
+       page text, so it blurs what is behind it; where blur is unsupported
+       or transparency is reduced it is the solid panel. */
     background: var(--surface);
     color: var(--ink);
     box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
       0 24px 64px -16px rgb(0 0 0 / 0.55),
       0 2px 8px rgb(0 0 0 / 0.3);
     transform-origin: bottom right;
@@ -583,8 +626,18 @@
 
   :root[data-theme="light"] .copilot-window {
     box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
       0 24px 64px -16px rgb(12 20 48 / 0.22),
       0 2px 8px rgb(12 20 48 / 0.1);
+  }
+
+  @supports (backdrop-filter: blur(1px)) {
+    @media (prefers-reduced-transparency: no-preference) {
+      .copilot-window {
+        background: var(--glass);
+        backdrop-filter: blur(16px);
+      }
+    }
   }
 
   .copilot-window[hidden] {
@@ -706,19 +759,117 @@
     height: min(120px, 15dvh);
   }
 
+  /* The core's box is sized to the core (dockPlacement fits r to the box's
+     height here, about 110px across), not to the leftover space: a flex-1
+     box left empty bands either side while the caption wrapped to three
+     short lines in 38%. The caption takes the rest. */
   .copilot-dock[data-core="3d"] .copilot-dock-space {
-    flex: 1 1 0;
+    flex: 0 0 auto;
     align-self: stretch;
+    width: min(52%, 228px);
     min-width: 0;
   }
 
   .copilot-dock[data-core="3d"] > div:last-child {
-    flex: 0 0 38%;
+    flex: 1 1 0;
+    min-width: 0;
     justify-content: center;
   }
 
   .copilot-dock[data-core="3d"] .lattice {
     display: none;
+  }
+
+  /* ---------- Panel (window and phone dialog) ---------------------------- */
+
+  /* The lattice's "would read" cells: a clear marigold, not the dim mix of
+     the page's lattice (globals.css), which turns a muddy brown on the
+     panel's surface. Three steps still; the scene accent in both themes
+     (decoration), the edge in the state-mark accent (3:1). */
+  .copilot-panel .cell[data-level="1"] {
+    fill: color-mix(in oklab, var(--scene-accent) 50%, var(--surface));
+  }
+  .copilot-panel .cell[data-level="2"] {
+    fill: color-mix(in oklab, var(--scene-accent) 68%, var(--surface));
+  }
+  .copilot-panel .cell[data-level="3"] {
+    fill: color-mix(in oklab, var(--scene-accent) 86%, var(--surface));
+  }
+
+  .copilot-panel .cell[data-level="1"],
+  .copilot-panel .cell[data-level="2"],
+  .copilot-panel .cell[data-level="3"],
+  .copilot-panel .cell[data-pulled="true"] {
+    stroke: var(--mark-accent, var(--accent));
+  }
+
+  /* Cited keeps the page's solid --accent fill: its number (--on-accent)
+     needs that contrast in light, where the scene accent is too pale. */
+  .copilot-panel .cell[data-cited="true"] {
+    fill: var(--accent);
+    stroke: var(--mark-accent, var(--accent));
+  }
+
+  /* The note open below the lattice keeps its ink edge over any level. */
+  .copilot-panel .cell[data-selected="true"] {
+    stroke: var(--ink);
+  }
+
+  @media (forced-colors: active) {
+    .copilot-panel .cell[data-level="1"],
+    .copilot-panel .cell[data-level="2"],
+    .copilot-panel .cell[data-level="3"],
+    .copilot-panel .cell[data-cited="true"] {
+      fill: Highlight;
+      stroke: CanvasText;
+    }
+  }
+
+  /* "From your visit": the suggestion the visit made, first among the
+     starters, set apart by a state-mark edge (warm = what the copilot
+     touched). */
+  .visit-offer {
+    margin-bottom: 16px;
+  }
+
+  .visit-offer-label {
+    margin-bottom: 6px;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    line-height: 1.4;
+    text-transform: uppercase;
+  }
+
+  .visit-offer-button {
+    border-color: var(--mark-accent, var(--accent));
+    background: color-mix(in oklab, var(--scene-accent) 8%, var(--surface));
+  }
+
+  @media (hover: hover) {
+    .visit-offer-button:hover {
+      background: color-mix(in oklab, var(--scene-accent) 14%, var(--surface));
+    }
+  }
+
+  @media (forced-colors: active) {
+    .visit-offer-button {
+      border-color: ButtonText;
+      background: ButtonFace;
+    }
+  }
+
+  /* Phone dialog: the starters sit just above the composer, in thumb reach,
+     instead of leaving a hole between them and the field. When they do not
+     fit, the margin is zero and the thread scrolls as before. */
+  dialog.copilot-dialog .thread[data-empty="true"] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  dialog.copilot-dialog .thread[data-empty="true"] > .starters {
+    margin-top: auto;
   }
 
   @media print {

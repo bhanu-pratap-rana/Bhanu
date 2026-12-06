@@ -4,6 +4,7 @@ import { useLayoutEffect } from "react";
 import { openAll, roleIdFromHref } from "@/lib/role-disclosure";
 
 const PHONE = "(max-width: 63.99rem)";
+const LAPTOP = "(min-width: 64rem)";
 
 function openRole(id: string | null) {
   if (!id) return;
@@ -19,6 +20,8 @@ function openRole(id: string | null) {
  *   client-side navigation, so this repeats it on mount);
  * - a role named by the URL hash, a clicked link or a focus move (citations
  *   and "Go to the section" focus the role's <li>) opens;
+ * - laptops (>= 64rem) show every role open with no toggle (the summary is
+ *   hidden there), so widening a phone-sized window opens them all;
  * - printing opens every role and puts them back afterwards.
  */
 export function RoleDisclosures({ roleIds }: Readonly<{ roleIds: readonly string[] }>) {
@@ -34,6 +37,16 @@ export function RoleDisclosures({ roleIds }: Readonly<{ roleIds: readonly string
         });
     }
     openRole(roleIdFromHref(window.location.hash, roleIds));
+
+    // A closed role on a laptop would have no summary to open it with.
+    const laptop = window.matchMedia(LAPTOP);
+    const onLaptop = () => {
+      if (!laptop.matches) return;
+      section.querySelectorAll("details").forEach((details) => {
+        details.open = true;
+      });
+    };
+    laptop.addEventListener("change", onLaptop);
 
     // Next's <Link> changes the URL with pushState, which fires no hashchange,
     // so links are read on click (capture: before the router scrolls to the
@@ -73,6 +86,7 @@ export function RoleDisclosures({ roleIds }: Readonly<{ roleIds: readonly string
       section.removeEventListener("focusin", onFocusIn);
       window.removeEventListener("beforeprint", onBeforePrint);
       window.removeEventListener("afterprint", onAfterPrint);
+      laptop.removeEventListener("change", onLaptop);
     };
   }, [roleIds]);
 

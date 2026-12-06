@@ -1,17 +1,26 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { contrastRatio, toOklch } from "./contrast";
 import { EXIT_GLOW } from "./core-stage";
 import {
+  FLOOR_SHADE_GLSL,
   PRISM_SHADE_GLSL,
   SHADE,
+  type Rgb,
   type ShadeColors,
   type ShadeGeometry,
   type ShadeState,
+  contactShadow,
+  contactShadowColor,
   hexToLinear,
   hsv,
   linearToSrgb,
+  shadeFloor,
   shadePrism,
+  splitTone,
+  toneCurve,
+  toneMap,
   warmPath,
   warmth,
   withHalo,
@@ -42,9 +51,14 @@ function sceneColors(t: Record<string, string>): ShadeColors {
   };
 }
 
+const themeTokens = {
+  dark: tokens(":root"),
+  light: tokens(':root[data-theme="light"]'),
+};
+
 const themes = {
-  dark: sceneColors(tokens(":root")),
-  light: sceneColors(tokens(':root[data-theme="light"]')),
+  dark: sceneColors(themeTokens.dark),
+  light: sceneColors(themeTokens.light),
 };
 
 // Geometry as the camera sees it at its resting elevation (0.62 rad): the
@@ -170,19 +184,268 @@ describe("the halo over a lit top (dark ground)", () => {
 });
 
 describe("the shader source", () => {
+  /** Values the renderer sets as uniforms (on the CPU), not written into the GLSL. */
+  const UNIFORM_SET = new Set([
+    "HALO_ALPHA",
+    "FLOOR_ALPHA_DARK",
+    "FLOOR_ALPHA_LIGHT",
+    "CONTACT_SHADOW_DARK",
+    "CONTACT_SHADOW_LIGHT",
+    "CONTACT_DEPTH",
+    "CONTACT_CHROMA",
+  ]);
+
   it("is built from the same constants the mirror uses", () => {
+    const glsl = PRISM_SHADE_GLSL + FLOOR_SHADE_GLSL;
     for (const [name, value] of Object.entries(SHADE)) {
-      if (name === "HALO_ALPHA") continue; // a uniform, set by the renderer
-      expect(PRISM_SHADE_GLSL, name).toContain(Number.isInteger(value) ? value.toFixed(1) : String(value));
+      if (UNIFORM_SET.has(name)) continue;
+      expect(glsl, name).toContain(Number.isInteger(value) ? value.toFixed(1) : String(value));
     }
-    expect(PRISM_SHADE_GLSL).not.toMatch(/\$\{/);
+    expect(glsl).not.toMatch(/\$\{/);
   });
 
   it("takes the hue from the undimmed glow and dims only the light", () => {
     expect(PRISM_SHADE_GLSL).toMatch(/smoothstep\([^;]*clamp\(glow, 0\.0, 1\.0\)\)/);
     expect(PRISM_SHADE_GLSL).toContain("glow * uGlowScale");
-    expect(PRISM_SHADE_GLSL).toContain("warmPath(uBody, deepCold, warmBody, w)");
+    expect(PRISM_SHADE_GLSL).toContain("warmPath(restBody, deepCold, warmBody, w)");
     expect(PRISM_SHADE_GLSL).not.toContain("crossWarm");
+  });
+
+  it("grades in order: split tone, then the tone curve, then the lit peak", () => {
+    const at = (s: string) => PRISM_SHADE_GLSL.indexOf(s);
+    expect(at("col = splitTone(")).toBeGreaterThan(0);
+    expect(at("col = toneMap(col)")).toBeGreaterThan(at("col = splitTone("));
+    expect(at("float peak = max(col.r")).toBeGreaterThan(at("col = toneMap(col)"));
+  });
+
+  // The renderer compiles these strings: it must call them as the mirror is
+  // called, or the tests below guard a shader the page never runs.
+  it("is what the renderer compiles and calls", () => {
+    const renderer = readFileSync(
+      fileURLToPath(new URL("../components/scene/core-renderer.ts", import.meta.url)),
+      "utf8",
+    );
+    expect(renderer).toContain("${PRISM_SHADE_GLSL}");
+    expect(renderer).toContain("${FLOOR_SHADE_GLSL}");
+    expect(renderer).toMatch(/shadePrism\(top, side, d, across, vLocal\.y, fres, lambert, edge, vGlow, vSect, vHover\)/);
+    expect(renderer).toContain("gl_FragColor = shadeFloor(r)");
+    // The glass gradient runs toward the key light, the same light lambert uses.
+    expect(renderer).toMatch(/normalize\(vec2\(-0\.45, 0\.4\)\)/);
+    expect(renderer).toMatch(/normalize\(vec3\(-0\.45, 0\.8, 0\.4\)\)/);
+  });
+});
+
+// ---- F6: the grade ------------------------------------------------------------
+
+/** Seeded: the same colours every run. */
+function* seeded(n: number, seed = 7): Generator<Rgb> {
+  let s = seed;
+  const next = () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+  for (let i = 0; i < n; i++) yield [next() * 1.6, next() * 1.6, next() * 1.6];
+}
+
+describe("the tone curve (F6, ACES-style)", () => {
+  it("starts at black and never decreases", () => {
+    expect(toneCurve(0)).toBe(0);
+    let prev = 0;
+    for (let i = 1; i <= 3000; i++) {
+      const y = toneCurve(i * 0.001);
+      expect(y, String(i * 0.001)).toBeGreaterThanOrEqual(prev);
+      prev = y;
+    }
+  });
+
+  it("never passes 1: a bright input rolls off instead of clipping", () => {
+    for (let i = 0; i <= 3000; i++) expect(toneCurve(i * 0.001)).toBeLessThanOrEqual(1);
+    expect(toneCurve(SHADE.TONE_WHITE)).toBeCloseTo(1, 9);
+    expect(toneCurve(1)).toBeLessThan(1);
+    expect(toneCurve(1)).toBeGreaterThan(0.95);
+  });
+
+  it("deepens the shadows a little (the toe) and grades rather than replaces the mids", () => {
+    expect(toneCurve(0.05)).toBeLessThan(0.05);
+    expect(toneCurve(0.05)).toBeGreaterThan(0.035);
+    for (let i = 15; i <= 85; i++) expect(Math.abs(toneCurve(i / 100) - i / 100)).toBeLessThanOrEqual(0.08);
+  });
+
+  it("is applied to the brightest channel, so hue and saturation hold and no channel clips", () => {
+    for (const c of seeded(400)) {
+      const out = toneMap(c);
+      expect(Math.max(...out)).toBeLessThanOrEqual(1 + 1e-12);
+      const peak = Math.max(...c);
+      if (peak < 1e-3) continue;
+      const before = hsv(c.map((x) => x / peak) as unknown as Rgb);
+      const after = hsv(out.map((x) => x / Math.max(...out)) as unknown as Rgb);
+      expect(after.h).toBeCloseTo(before.h, 6);
+      expect(after.s).toBeCloseTo(before.s, 6);
+    }
+    expect(toneMap([0, 0, 0])).toEqual([0, 0, 0]);
+  });
+});
+
+describe("the split tone (F6): cooler shadows, warmer highlights", () => {
+  const grey: Rgb = [0.4, 0.4, 0.4];
+
+  it("leaves a colour alone at zero", () => {
+    expect(splitTone(grey, 0, 0)).toEqual(grey);
+  });
+
+  it("cools a shadow (more blue than red) and warms a highlight (more red than blue)", () => {
+    const [r1, , b1] = splitTone(grey, 1, 0);
+    expect(b1).toBeGreaterThan(r1);
+    const [r2, , b2] = splitTone(grey, 0, 1);
+    expect(r2).toBeGreaterThan(b2);
+  });
+
+  it("is slight: no channel moves more than 10%", () => {
+    for (const [s, h] of [[1, 0], [0, 1], [1, 1]]) {
+      const out = splitTone(grey, s, h);
+      for (const ch of out) expect(Math.abs(ch / 0.4 - 1)).toBeLessThanOrEqual(0.1);
+    }
+  });
+});
+
+const toHex = (rgb: Rgb) =>
+  `#${rgb.map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, "0")).join("")}`;
+const oklab = (hex: string) => {
+  const [L, C, h] = toOklch(hex);
+  return [L, C * Math.cos((h * Math.PI) / 180), C * Math.sin((h * Math.PI) / 180)];
+};
+/** OKLab distance: about 0.02 is a just-visible step. */
+const deltaE = (a: string, b: string) => {
+  const [x, y] = [oklab(a), oklab(b)];
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+};
+
+// The side stage (core-stage SIDE_EL 0.96 rad): cells about 30px across,
+// tops seen from about 55 degrees (fresnel ~0.014). Its reading cell is
+// sect 0.5 + hover 1, the rest of the section sect 0.5 (S-STAGE's contract).
+const SIDE_TOP: ShadeGeometry = { top: 1, side: 0, y: 1, d: 0.3, fres: 0.014, lambert: 0.8, edge: 0 };
+const SIDE_RIM: ShadeGeometry = { ...SIDE_TOP, d: 0.97, edge: 1 };
+const SIDE_FACE: ShadeGeometry = { top: 0, side: 1, d: 1, y: 0.5, fres: 0.1, lambert: 0.35, edge: 0 };
+
+describe.each(Object.entries(themes))("%s theme: the side stage reads at 30px", (name, colors) => {
+  const ground = themeTokens[name as keyof typeof themeTokens]["--ground"];
+  const px = (geo: ShadeGeometry, s: Partial<ShadeState>) => toHex(display(colors, geo, s));
+  const unlit = px(SIDE_TOP, {});
+  const section = px(SIDE_TOP, { sect: 0.5 });
+  const reading = px(SIDE_TOP, { sect: 0.5, hover: 1 });
+
+  it("separates unlit, section and reading cells by visible steps", () => {
+    expect(deltaE(section, unlit), `${section} vs ${unlit}`).toBeGreaterThanOrEqual(0.035);
+    expect(deltaE(reading, section), `${reading} vs ${section}`).toBeGreaterThanOrEqual(0.08);
+  });
+
+  it("keeps the reading cell cool: the raised cell is never warm", () => {
+    const [, , h] = toOklch(reading);
+    expect(h).toBeGreaterThanOrEqual(190);
+    expect(h).toBeLessThanOrEqual(285);
+  });
+
+  it("draws the resting edges as a mark (3:1 on the ground)", () => {
+    expect(contrastRatio(px(SIDE_RIM, {}), ground)).toBeGreaterThanOrEqual(3);
+  });
+
+  it("lifts the unlit body off the ground", () => {
+    expect(contrastRatio(unlit, ground)).toBeGreaterThanOrEqual(name === "light" ? 1.4 : 1.6);
+    expect(contrastRatio(px(SIDE_FACE, {}), ground)).toBeGreaterThanOrEqual(name === "light" ? 1.8 : 1.1);
+  });
+});
+
+describe("light theme: the darker unlit body", () => {
+  it("is the reviewer's deeper lavender (about #c3cbf0), not near-white on paper", () => {
+    // A side face, lit so the body's shading factor (0.55 + 0.75 x lambert)
+    // is 1, at its top (y 1), facing the camera: the body colour itself.
+    const geo: ShadeGeometry = { top: 0, side: 1, d: 1, y: 1, fres: 0, lambert: 0.6, edge: 0 };
+    const [L] = toOklch(toHex(linearToSrgb(shadePrism(themes.light, geo, state({})))));
+    expect(L).toBeLessThanOrEqual(toOklch("#cbd2f3")[0]);
+    expect(L).toBeGreaterThanOrEqual(toOklch("#b4bde8")[0]);
+  });
+
+  it("leaves the dark theme's body as it was", () => {
+    const geo = { ...SIDE_TOP, lambert: 0.6 };
+    const px = shadePrism(themes.dark, geo, state({}));
+    // Same body token, same shading: only the tone curve's toe may move it.
+    expect(hsv(linearToSrgb(px)).h).toBeGreaterThanOrEqual(220);
+    expect(hsv(linearToSrgb(px)).h).toBeLessThanOrEqual(250);
+  });
+});
+
+describe.each(Object.entries(themes))("%s theme: glass tops (F6)", (_name, colors) => {
+  it("an unlit top runs lighter toward the key light, like glass", () => {
+    const near = hsv(display(colors, { ...SIDE_TOP, across: 1 }, {})).v;
+    const far = hsv(display(colors, { ...SIDE_TOP, across: -1 }, {})).v;
+    expect(near).toBeGreaterThan(far * 1.04);
+  });
+
+  it("a lit top keeps its own gradient: the glass sheen is for unlit cells only", () => {
+    const near = display(colors, { ...SIDE_TOP, across: 1 }, { glow: 1 });
+    const far = display(colors, { ...SIDE_TOP, across: -1 }, { glow: 1 });
+    for (let i = 0; i < 3; i++) expect(near[i]).toBeCloseTo(far[i], 9);
+  });
+});
+
+describe("the floor's contact shadow", () => {
+  it("is darkest under the core and gone before the floor ring", () => {
+    expect(SHADE.CONTACT_OUT).toBeLessThan(SHADE.FLOOR_RING);
+    let prev = Infinity;
+    for (let i = 0; i <= 100; i++) {
+      const r = i / 100;
+      const a = contactShadow(r, 0);
+      expect(a).toBeLessThanOrEqual(prev);
+      prev = a;
+      if (r >= SHADE.CONTACT_OUT) expect(a).toBe(0);
+    }
+    expect(contactShadow(0, 0)).toBeCloseTo(SHADE.CONTACT_SHADOW_LIGHT, 9);
+  });
+
+  it("is a light-theme shadow: on a dark ground the core stands in its own light", () => {
+    for (let i = 0; i <= 100; i++) expect(contactShadow(i / 100, 1)).toBe(0);
+  });
+
+  it("darkens the paper under the light-theme core, and only there", () => {
+    const ground = themeTokens.light["--ground"];
+    const g = linearToSrgb(hexToLinear(ground));
+    const at = (r: number) => {
+      const { color, alpha } = shadeFloor(themes.light, r, 1);
+      const c = linearToSrgb(color);
+      return toHex([0, 1, 2].map((i) => c[i] * alpha + g[i] * (1 - alpha)) as unknown as Rgb);
+    };
+    expect(contrastRatio(at(0.3), ground)).toBeGreaterThanOrEqual(1.25);
+    expect(contrastRatio(at(0.97), ground)).toBeLessThan(1.05);
+  });
+
+  it("leaves the dark floor exactly as it was: the edge-coloured pool and ring", () => {
+    for (const r of [0, 0.3, 0.86, 0.95]) {
+      const { color, alpha } = shadeFloor(themes.dark, r, 1);
+      for (let i = 0; i < 3; i++) expect(color[i]).toBeCloseTo(themes.dark.edge[i], 9);
+      // The floor fragment as it was before the contact shadow.
+      const smooth = (e0: number, e1: number, x: number) => {
+        const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+        return t * t * (3 - 2 * t);
+      };
+      const pool = (1 - smooth(0, 1, r)) * SHADE.FLOOR_ALPHA_DARK;
+      const ring = (1 - smooth(0, 0.01, Math.abs(r - SHADE.FLOOR_RING))) * 0.35 * SHADE.FLOOR_ALPHA_DARK;
+      expect(alpha).toBeCloseTo(pool + ring, 9);
+    }
+  });
+
+  it("is a cool, mostly grey shadow: darker than the edge and far less saturated", () => {
+    const edge = linearToSrgb(themes.light.edge);
+    const shadow = linearToSrgb(contactShadowColor(themes.light.edge));
+    expect(hsv(shadow).s).toBeLessThan(hsv(edge).s * 0.5);
+    expect(hsv(shadow).v).toBeLessThan(hsv(edge).v * 0.5);
+    const { h } = hsv(shadow);
+    expect(h).toBeGreaterThanOrEqual(200);
+    expect(h).toBeLessThanOrEqual(260);
+  });
+
+  it("fades with the core", () => {
+    expect(shadeFloor(themes.light, 0.2, 0.5).alpha).toBeCloseTo(shadeFloor(themes.light, 0.2, 1).alpha / 2, 1);
+    expect(shadeFloor(themes.light, 0.2, 0).alpha).toBe(0);
   });
 });
 

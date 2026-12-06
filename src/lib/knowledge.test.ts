@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   achievements,
+  CUE_MAX_CHARS,
   currentRole,
   experience,
+  identity,
   getProjectBySlug,
   knowledgeBase,
   projects,
@@ -54,6 +56,87 @@ describe("currentRole: the hero's and the link card's role line", () => {
   });
 });
 
+describe("identity: the two lines every surface states in the same order", () => {
+  it("is what he works as, then the official designation, employer and city", () => {
+    expect(identity.positioning).toBe("Applied AI engineer");
+    expect(identity.position).toBe(
+      "Technical Assistant / Computer Assistant, Kendriya Hindi Sansthan, Agra",
+    );
+    expect(identity.designation).toBe("Technical Assistant / Computer Assistant");
+    expect(identity.summary).toBe(`${identity.positioning}. ${identity.position}.`);
+  });
+
+  it("splits line 2 at its comma into designation and place (the hero breaks there)", () => {
+    expect(identity.place).toBe("Kendriya Hindi Sansthan, Agra");
+    expect(identity.position).toBe(`${identity.designation}, ${identity.place}`);
+  });
+
+  it("is explained in the profile note, in both parts", () => {
+    const body = knowledgeBase.find((item) => item.id === "profile-summary")?.body ?? "";
+    expect(body).toMatch(/works as an applied AI engineer/i);
+    expect(body).toMatch(
+      /official designation at Kendriya Hindi Sansthan is Technical Assistant \/ Computer Assistant/,
+    );
+  });
+
+  it("keeps the note id the owner's title correction left behind", () => {
+    expect(knowledgeBase.some((item) => item.id === "khs-research-assistant")).toBe(true);
+  });
+});
+
+describe("note cues: the launcher's 'Ask my copilot · <cue>' suffix", () => {
+  it("gives every note a plain-word cue of at most CUE_MAX_CHARS characters", () => {
+    expect(CUE_MAX_CHARS).toBe(20);
+    const bad = knowledgeBase
+      .filter((item) => !item.cue || item.cue.trim() !== item.cue || item.cue.length > CUE_MAX_CHARS)
+      .map((item) => `${item.id}: "${item.cue}" (${item.cue?.length})`);
+    expect(bad).toEqual([]);
+  });
+
+  it("is a phrase, not a sentence: no end punctuation, no question", () => {
+    for (const item of knowledgeBase) {
+      expect(item.cue, item.id).not.toMatch(/[.!?:;]$/);
+    }
+  });
+
+  it("names a different thing on every note", () => {
+    const cues = knowledgeBase.map((item) => item.cue.toLowerCase());
+    expect(new Set(cues).size).toBe(cues.length);
+  });
+});
+
+describe("the copilot's own note counts the notes", () => {
+  const note = knowledgeBase.find((item) => item.id === "this-copilot")!;
+
+  it("states the real number, in the summary and the body", () => {
+    expect(note.summary).toContain(`${knowledgeBase.length} hand-written notes`);
+    expect(note.body).toContain(`${knowledgeBase.length} hand-written notes`);
+  });
+
+  it("leaves no placeholder and no vague count anywhere", () => {
+    for (const item of knowledgeBase) {
+      expect(item.summary + item.body, item.id).not.toMatch(/\{\{N\}\}|two dozen/);
+    }
+  });
+});
+
+describe("the Voice AI note does not over-claim", () => {
+  const note = knowledgeBase.find((item) => item.id === "voice-ai-assistant")!;
+
+  // Worded without the word "Hindi": retrieval scores the whole body, and a
+  // sentence naming Hindi would lift this note for Hindi questions, which is
+  // exactly where it should not rank (see retrieval-golden.test.ts).
+  it("says for the model that only English is documented, without naming Hindi", () => {
+    const sentence = "This project does not document support for languages other than English in the notes.";
+    expect(note.body).toContain(sentence);
+    expect(sentence).not.toMatch(/hindi|हिंदी/i);
+  });
+
+  it("is not tagged RAG: the repository passes the document as context, without retrieval", () => {
+    expect(note.tags).not.toContain("RAG");
+  });
+});
+
 describe("note anchors: every 'Go to the section' and citation link lands somewhere", () => {
   // The ids the home page renders: its sections, the rows inside Work and
   // Experience, and the footer's contact line (outside <main>).
@@ -74,6 +157,10 @@ describe("note anchors: every 'Go to the section' and citation link lands somewh
 
   it("keeps the contact note on the footer's contact line", () => {
     expect(knowledgeBase.find((item) => item.id === "contact")?.anchor).toBe(FOOTER_ID);
+  });
+
+  it("lists How it works in the section nav, last, before nothing", () => {
+    expect(sectionLinks.at(-1)).toEqual({ href: "/#how", label: "How it works" });
   });
 
   it("links the section nav only to sections the page has (no Contact section)", () => {

@@ -1,9 +1,10 @@
 // Shared state between the hero's readout and the 3D core: which demo
-// question is showing, whether the visitor paused the motion, and whether
-// the core is there at all (loading, docked in the copilot window), so the
-// hero never points at a missing picture.
+// question is showing, whether the visitor paused the motion, whether the
+// core is there at all (loading, docked in the copilot window), so the hero
+// never points at a missing picture, and where its side stage is.
 
 import { useSyncExternalStore } from "react";
+import type { Rect } from "@/lib/core-stage";
 
 /**
  * pending: not booted yet; ready: the renderer exists and can take the
@@ -59,7 +60,49 @@ export type SceneBusState = {
    * hero shows its 2D stand-in meanwhile, so it is never left empty.
    */
   coreDocked: boolean;
+  /**
+   * The side stage's box in viewport px (core-stage sideStageBox): where the
+   * core rests beside the reading column once the hero has left. Null where
+   * there is none: off the home page, a coarse pointer, a gutter under 216px
+   * (a 1280px laptop, every phone) or a window too short. Written by
+   * MemoryCore's staging, with or without WebGL; the same object until the
+   * box really changes.
+   */
+  sideStage: Rect | null;
+  /**
+   * The hero has let go of the core for the side stage (core-stage
+   * sideUnlatched: from exit 0.6 down to 0.4). Only ever true with a
+   * `sideStage`. Written by MemoryCore's staging.
+   */
+  sideLive: boolean;
+  /** The visitor hid the side stage for this session (SideStage's control). */
+  sideHidden: boolean;
 };
+
+/**
+ * The side stage is where the core rests now, or is flying to: there is one
+ * here, the hero has let go, the visitor has not hidden it, and the copilot
+ * window has not taken the core into its dock.
+ */
+export function coreInSide(s: SceneBusState): boolean {
+  return s.sideStage !== null && s.sideLive && !s.sideHidden && !s.coreDocked;
+}
+
+/** The core is drawn in the side stage: the visitor can see it there. */
+export function sideStageOn(s: SceneBusState): boolean {
+  return s.core === "on" && coreInSide(s);
+}
+
+/**
+ * The side stage's caption and control are showing: the stage is on, or the
+ * visitor has hidden it and the control stays where the stage would be
+ * resting, so it can be brought back (as soon as there is a renderer to
+ * bring: a hidden stage draws nothing, so its core may never reach "on").
+ */
+export function sideWordsShown(s: SceneBusState): boolean {
+  if (sideStageOn(s)) return true;
+  return s.sideHidden && s.sideStage !== null && s.sideLive && !s.coreDocked && coreCanDock(s.core);
+}
 
 const INITIAL: SceneBusState = {
   demo: 0,
@@ -70,6 +113,9 @@ const INITIAL: SceneBusState = {
   heroExit: 0,
   coreLoading: true,
   coreDocked: false,
+  sideStage: null,
+  sideLive: false,
+  sideHidden: false,
 };
 let state: SceneBusState = INITIAL;
 const listeners = new Set<() => void>();

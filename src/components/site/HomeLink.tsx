@@ -3,16 +3,21 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-function Mark() {
+/**
+ * The site mark. The mark accent (>= 3:1 on the ground in both themes, where
+ * the text accent would be brown in light) because the mark is the home
+ * link's only visible content on the home page.
+ */
+export function Mark() {
   return (
     <svg width="22" height="20" viewBox="0 0 30 26" aria-hidden="true" className="shrink-0">
       <polygon
         points="29,13 22,25.1 8,25.1 1,13 8,0.9 22,0.9"
         fill="none"
-        stroke="var(--accent)"
+        stroke="var(--mark-accent, var(--accent))"
         strokeWidth="2.4"
       />
-      <polygon points="21,13 18,18.2 12,18.2 9,13 12,7.8 18,7.8" fill="var(--accent)" />
+      <polygon points="21,13 18,18.2 12,18.2 9,13 12,7.8 18,7.8" fill="var(--mark-accent, var(--accent))" />
     </svg>
   );
 }

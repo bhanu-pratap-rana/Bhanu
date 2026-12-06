@@ -39,7 +39,8 @@ function portraitSrc(size: number, fit: "full" | "crop"): string {
 export const PORTRAIT_JPG = "/portrait/bhanu-800.jpg";
 
 /**
- * Bhanu's photo in a flat-top hexagon with a 2px accent rim. Not focusable and
+ * Bhanu's photo in a flat-top hexagon with a 2px rim in the mark accent (the
+ * same marigold as the site mark, in both themes). Not focusable and
  * not interactive. `alt=""` when the text beside it already says who it is.
  * In forced colours the photo stays (it is content) and the rim becomes a
  * 1px CanvasText line.
@@ -100,7 +101,7 @@ export function HexPortrait({
           fill="none"
           vectorEffect="non-scaling-stroke"
           strokeLinejoin="round"
-          className="stroke-accent stroke-2 forced-colors:stroke-[color:CanvasText] forced-colors:stroke-1"
+          className="stroke-[color:var(--mark-accent,var(--accent))] stroke-2 forced-colors:stroke-[color:CanvasText] forced-colors:stroke-1"
         />
       </svg>
     </span>

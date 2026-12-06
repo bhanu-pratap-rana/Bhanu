@@ -53,6 +53,13 @@ export type KnowledgeItem = {
   anchor: string;
   /** A natural question a visitor could ask about this card. */
   prompt: string;
+  /**
+   * Plain words (at most CUE_MAX_CHARS) naming what the card is about. The
+   * launcher's capsule suggests a visit as "Ask my copilot · <cue>", so it is
+   * a noun phrase, not a sentence, and short enough to fit the page's right
+   * gutter. Enforced in knowledge.test.ts.
+   */
+  cue: string;
   /** Extra words a visitor might use for this card (query synonyms). */
   aliases?: string[];
   basis: Basis;
@@ -61,12 +68,19 @@ export type KnowledgeItem = {
 // Minimal shape sent to the client (kept small enough to travel in a header).
 export type SourceRef = Pick<KnowledgeItem, "id" | "title" | "summary">;
 
+/** The longest `cue` a note may have (the launcher capsule's gutter budget). */
+export const CUE_MAX_CHARS = 20;
+
 const GITHUB = "https://github.com/bhanu-pratap-rana";
 
 export const profile = {
   name: "Bhanu Pratap Rana",
   nameHindi: "भानु प्रताप राणा",
+  // The professional title (page title, headings). The official designation
+  // at the current employer is a separate fact: see `identity` below.
   title: "Applied AI Engineer",
+  // Line 1 of the identity pair, in the hero's sentence case.
+  positioning: "Applied AI engineer",
   focus: ["GenAI", "RAG", "AI Agents", "Computer Vision", "FastAPI"],
   location: "Agra, Uttar Pradesh, India",
   email: "ranabhanu514@gmail.com",
@@ -216,6 +230,31 @@ export const currentRole: { title: string; org: string; line: string; city?: str
     org,
     line: `${title} at ${org}`,
     ...(city && !/^remote\b/i.test(city) ? { city } : {}),
+  };
+})();
+
+/**
+ * The two-part identity, in the same order on every surface that states it
+ * (hero, link-preview card and its alt text, meta description, llms.txt):
+ * what he works as, then his official designation and where. The pair is the
+ * short form; JSON-LD keeps `designation` as the jobTitle and `positioning`
+ * as the occupation, because the designation is the official title.
+ */
+export const identity = (() => {
+  const designation = currentRole.title;
+  const place = [currentRole.org, currentRole.city].filter(Boolean).join(", ");
+  return {
+    /** Line 1: what he works as. */
+    positioning: profile.positioning,
+    /** Line 2: official designation, employer and city. */
+    position: `${designation}, ${place}`,
+    /** The official designation alone (JSON-LD jobTitle). */
+    designation,
+    /** Employer and city: line 2 after the designation's comma (the hero
+        breaks there, never inside the designation). */
+    place,
+    /** Both lines as one sentence, for text-only surfaces. */
+    summary: `${profile.positioning}. ${designation}, ${place}.`,
   };
 })();
 
@@ -587,7 +626,7 @@ const notes: KnowledgeItem[] = [
     summary:
       "Applied AI Engineer in Agra working on generative AI, RAG, AI agents, computer vision and Python backends, with a focus on Hindi and other Indian languages.",
     tags: ["Applied AI Engineer", "GenAI", "RAG", "AI Agents", "Computer Vision", "FastAPI", "Indic AI", "Hindi"],
-    body: `Bhanu Pratap Rana is an Applied AI Engineer based in Agra, Uttar Pradesh, India. He has worked in AI since July 2024: a machine learning internship at Bytical.ai (July to December 2024), part-time AI engineering at Testneo (December 2024 to February 2025), and a full-time role as Technical Assistant / Computer Assistant at Kendriya Hindi Sansthan, Ministry of Education, since March 2025. Since December 2025 he is also the part-time co-founder of Aura AI and Media. His resume describes this as 2+ years building AI systems across generative AI, RAG, AI agents, computer vision and Python backends (FastAPI, LangChain, Celery and Redis, PostgreSQL, Docker). His specialism is multilingual and Indic AI: an offline-first Hindi and Assamese learning app piloted with 570+ rural students, and a semantic search engine over 1,633 Hindi books. He has 2 publications (a book chapter and a journal article) and 2 conference presentations, one of which won a Best Paper Award. Spoken languages: English (professional proficiency) and Hindi (native).`,
+    body: `Bhanu Pratap Rana is an Applied AI Engineer based in Agra, Uttar Pradesh, India. He works as an applied AI engineer; his official designation at Kendriya Hindi Sansthan is Technical Assistant / Computer Assistant. He has worked in AI since July 2024: a machine learning internship at Bytical.ai (July to December 2024), part-time AI engineering at Testneo (December 2024 to February 2025), and a full-time role as Technical Assistant / Computer Assistant at Kendriya Hindi Sansthan, Ministry of Education, since March 2025. Since December 2025 he is also the part-time co-founder of Aura AI and Media. His resume describes this as 2+ years building AI systems across generative AI, RAG, AI agents, computer vision and Python backends (FastAPI, LangChain, Celery and Redis, PostgreSQL, Docker). His specialism is multilingual and Indic AI: an offline-first Hindi and Assamese learning app piloted with 570+ rural students, and a semantic search engine over 1,633 Hindi books. He has 2 publications (a book chapter and a journal article) and 2 conference presentations, one of which won a Best Paper Award. Spoken languages: English (professional proficiency) and Hindi (native).`,
     links: [
       { label: "Resume (PDF)", href: profile.resumePath },
       { label: "GitHub", href: profile.github },
@@ -595,6 +634,7 @@ const notes: KnowledgeItem[] = [
     ],
     anchor: "top",
     prompt: "Summarise Bhanu in 30 seconds: role, experience and location.",
+    cue: "30-second summary",
     aliases: ["summary", "summarise", "summarize", "introduce", "introduction", "overview", "background", "hire", "hiring", "seniority", "senior", "years", "location", "based", "role", "strengths", "strongest", "fit", "languages", "speak", "speaks", "spoken", "english"],
     basis: "resume",
   },
@@ -609,6 +649,7 @@ const notes: KnowledgeItem[] = [
     links: [{ label: "Code", href: `${GITHUB}/ATAL-AI-2.0` }],
     anchor: "work-atal-ai-2-0",
     prompt: "How is ATAL AI 2.0 built to work offline, and where does the voice tutor fit?",
+    cue: "ATAL AI pilot",
     aliases: ["atal", "learning", "literacy", "students", "pilot", "piloted", "schools", "assam", "offline", "tutor", "classroom", "teachers", "adoption", "edtech", "architecture", "production", "shipped", "ship", "users"],
     basis: "resume+repo",
   },
@@ -623,6 +664,7 @@ const notes: KnowledgeItem[] = [
     links: [{ label: "Code", href: `${GITHUB}/Hindi-Books-Semantic-Search-System` }],
     anchor: "work-hindi-semantic-search",
     prompt: "How does the Hindi Semantic Search pipeline work, end to end?",
+    cue: "Hindi book search",
     aliases: ["books", "library", "search", "retrieval", "embedding", "vector", "database", "cross-lingual", "multilingual", "indic", "agents", "agentic", "strongest"],
     basis: "resume+repo",
   },
@@ -632,14 +674,15 @@ const notes: KnowledgeItem[] = [
     title: "Voice AI Assistant",
     summary:
       "Real-time voice assistant: Deepgram streaming transcription, then a Groq LLaMA 3.3 70B that suggests follow-ups or answers from an uploaded document.",
-    tags: ["Voice AI", "Deepgram", "STT", "Groq", "LLaMA 3.3 70B", "FastAPI", "React", "Vite", "WebSockets", "RAG", "Realtime"],
-    body: `The Voice AI Assistant is a real-time voice assistant. It streams microphone audio to Deepgram nova-2 over WebSockets for live speech-to-text. A Groq-hosted LLaMA 3.3 70B then works in one of two modes: it suggests five follow-up questions from the transcript, or it answers questions from an uploaded PDF, DOCX or TXT file. The frontend is React 18 with Vite; the backend is FastAPI. Read-aloud uses the browser's speech synthesis. His resume describes the document answering as RAG; in the repository the uploaded document's text is passed to the model as context, without a vector store. Limitation: the hosted GitHub Pages link shows the interface only, and full function needs the backend running locally.`,
+    tags: ["Voice AI", "Deepgram", "STT", "Groq", "LLaMA 3.3 70B", "FastAPI", "React", "Vite", "WebSockets", "Realtime"],
+    body: `The Voice AI Assistant is a real-time voice assistant. It streams microphone audio to Deepgram nova-2 over WebSockets for live speech-to-text. A Groq-hosted LLaMA 3.3 70B then works in one of two modes: it suggests five follow-up questions from the transcript, or it answers questions from an uploaded PDF, DOCX or TXT file. The frontend is React 18 with Vite; the backend is FastAPI. Read-aloud uses the browser's speech synthesis. His resume describes the document answering as RAG; in the repository the uploaded document's text is passed to the model as context, without a vector store. Limitation: the hosted GitHub Pages link shows the interface only, and full function needs the backend running locally. This project does not document support for languages other than English in the notes.`,
     links: [
       { label: "Code", href: `${GITHUB}/voice-assistant` },
       { label: "Interface preview", href: "https://bhanu-pratap-rana.github.io/voice-assistant/" },
     ],
     anchor: "work-voice-ai-assistant",
     prompt: "How does the Voice AI Assistant handle streaming speech and document answers?",
+    cue: "Voice assistant",
     aliases: ["speech", "audio", "microphone", "transcription", "streaming", "real-time", "realtime", "demo"],
     basis: "resume+repo",
   },
@@ -653,6 +696,7 @@ const notes: KnowledgeItem[] = [
     body: `Bhanu is the co-founder of Aura AI and Media, an AI-first beauty technology and media venture, part-time and remote since December 2025. Aura AI is its platform. Status: in active development, not launched; the repository is private. He designed the end-to-end architecture of an asynchronous platform on FastAPI, PostgreSQL, Redis, Celery, Docker and React Native. He built computer vision pipelines with MediaPipe and OpenCV for real-time facial analysis, skin-tone detection and personalised makeup recommendation. He integrated GPT-4o as an AI beauty assistant for consultations and product recommendations. He implemented containerised asynchronous processing with Celery and Redis, and multilingual React Native apps.`,
     anchor: "work-aura-ai",
     prompt: "How did he design the Aura AI platform, and what stage is it at?",
+    cue: "Aura AI platform",
     aliases: ["aura", "beauty", "makeup", "startup", "founder", "cofounder", "venture", "vision", "face", "skin", "async", "asynchronous", "architecture", "product", "end-to-end", "gpt"],
     basis: "resume",
   },
@@ -666,6 +710,7 @@ const notes: KnowledgeItem[] = [
     body: `At Testneo (remote, part-time, December 2024 to February 2025) Bhanu worked as an AI Engineer. He built an AI-powered API Test Case Generator using Groq LLMs and ChromaDB retrieval that generates functional, security and edge-case tests from API documentation in PDF, DOCX, OpenAPI (JSON or YAML) and TXT. He implemented LangChain RAG workflows for context-aware generation, with export pipelines to JSON, CSV, Markdown and pytest. The code belongs to Testneo and there is no public repository.`,
     anchor: "experience-testneo",
     prompt: "What did he build at Testneo?",
+    cue: "Testneo API tests",
     aliases: ["testing", "tests", "qa", "api", "documentation", "swagger"],
     basis: "resume",
   },
@@ -680,6 +725,7 @@ const notes: KnowledgeItem[] = [
     links: [{ label: "Code", href: `${GITHUB}/Smart-HR-Tool` }],
     anchor: "work-smart-hr-tool",
     prompt: "What does the Smart HR Tool do, and how is it built?",
+    cue: "Smart HR tool",
     aliases: ["hr", "recruitment", "letters", "onboarding", "documents", "local", "rest"],
     basis: "resume+repo",
   },
@@ -694,6 +740,7 @@ const notes: KnowledgeItem[] = [
     links: [{ label: "Code", href: `${GITHUB}/Eye-Image-Classification-Using-VGG19-and-ResNet50` }],
     anchor: "work-eye-disease-classification",
     prompt: "What were the results of the eye disease classification project, and how far can they be trusted?",
+    cue: "Eye disease models",
     aliases: ["eye", "fundus", "retina", "medical", "deep", "learning", "accuracy", "f1", "model", "training", "trained", "train", "neural", "network", "networks", "vision", "image", "images"],
     basis: "resume+repo",
   },
@@ -708,6 +755,7 @@ const notes: KnowledgeItem[] = [
     links: [{ label: "Code", href: `${GITHUB}/Custom-Document-AI-chatbot` }],
     anchor: "work-custom-document-ai-chatbot",
     prompt: "How does the Custom Document AI Chatbot process a document?",
+    cue: "Document chatbot",
     aliases: ["document", "documents", "pdf", "scan", "chatbot", "summarisation", "summarization", "entities", "vector", "database"],
     basis: "resume+repo",
   },
@@ -725,6 +773,7 @@ const notes: KnowledgeItem[] = [
     ],
     anchor: "work-bolchaal-hindi",
     prompt: "What is Bolchaal Hindi, and how does it work?",
+    cue: "Bolchaal Hindi",
     aliases: ["bolchaal", "spoken", "course", "travellers", "language", "lessons", "audio", "voices", "newest", "latest", "recent"],
     basis: "repo",
   },
@@ -743,9 +792,12 @@ const notes: KnowledgeItem[] = [
     ],
     anchor: "work-more",
     prompt: "What other public repositories does he have?",
+    cue: "Other public repos",
     aliases: ["github", "repositories", "repos", "open-source", "opensource", "side", "extension", "sales", "sentiment"],
     basis: "repo",
   },
+  // The id predates the title correction (it was "Research Assistant"). It is
+  // referenced by tests, golden questions and anchors, so it is not renamed.
   {
     id: "khs-research-assistant",
     kind: "experience",
@@ -757,6 +809,7 @@ const notes: KnowledgeItem[] = [
     links: [{ label: "ATAL AI 2.0 code", href: `${GITHUB}/ATAL-AI-2.0` }],
     anchor: "experience-khs",
     prompt: "What is his current job, and what has he built there?",
+    cue: "Current job at KHS",
     aliases: ["current", "job", "employer", "now", "present", "government", "ministry", "institute", "fieldwork", "field", "research", "dashboards", "reporting", "full-time"],
     basis: "resume",
   },
@@ -770,6 +823,7 @@ const notes: KnowledgeItem[] = [
     body: `As part of the ICSSR-funded "AI Based Remedial Education Model" at Kendriya Hindi Sansthan, Bhanu led field research across 6 government schools in Assam covering 570+ students, where ATAL AI 2.0 was piloted. His resume reports 50–65% student adoption in pilot comparisons against existing digital learning platforms. This figure is self-reported; what was measured and how is not documented on this site, so ask him for the study details. Around the pilot he built data pipelines and Power BI dashboards for stakeholder reporting, reviewed 22 research papers, and contributed to an edited book on AI-enabled education. He presented the ATAL AI web app at the ICALS conference in September 2025.`,
     anchor: "experience-khs",
     prompt: "What happened when ATAL AI 2.0 was piloted with 570+ students?",
+    cue: "Assam field pilot",
     aliases: ["pilot", "piloted", "fieldwork", "field", "rural", "study", "survey", "outcomes", "results", "impact", "users", "happened", "evidence", "real"],
     basis: "resume",
   },
@@ -783,6 +837,7 @@ const notes: KnowledgeItem[] = [
     body: `At Bytical.ai (Gurugram, Haryana, remote; internship, July to December 2024) Bhanu was a Machine Learning Intern. He built an automated document-processing pipeline over 3,482 files with 95%+ OCR accuracy and sub-second query responses, using OpenCV denoising, binarisation and contour detection with PyTesseract. He built an AI Smart HR Tool on FastAPI and Streamlit that generates job letters, job descriptions and onboarding plans; his resume reports it cut HR workload 50%, improved content accuracy 30% and reduced time-to-hire 25%. He created an Azure OpenAI sentiment-analysis platform processing 100 comments per minute, which his resume reports reduced manual review time 70% and improved accuracy 25%. These figures are self-reported on his resume; the measurement method is not documented here.`,
     anchor: "experience-bytical",
     prompt: "What did he do during his internship at Bytical.ai?",
+    cue: "Bytical internship",
     aliases: ["intern", "internship", "first", "ocr", "scanned", "sentiment", "comments", "azure", "document", "documents"],
     basis: "resume",
   },
@@ -796,6 +851,7 @@ const notes: KnowledgeItem[] = [
     body: `Skills listed on his resume. GenAI & LLMs: ${SKILL("GenAI & LLMs")}. RAG & vector search: ${SKILL("RAG & vector search")}. Where they were used: ChromaDB in the Hindi Semantic Search System (with MiniLM-L12-v2 embeddings) and at Testneo; pgvector in ATAL AI 2.0; Milvus in the Custom Document AI Chatbot; FAISS in the Sales Pitch Generator; GPT-4o at Aura AI; Azure OpenAI at Bytical.ai; Ollama in the Smart HR Tool. PyTorch is not listed on his resume; his deep learning work uses TensorFlow/Keras and Hugging Face Transformers.`,
     anchor: "skills",
     prompt: "Which LLM and retrieval tools has he used, and in which projects?",
+    cue: "GenAI and RAG tools",
     aliases: ["skills", "stack", "tools", "technologies", "tech", "vector", "database", "databases", "llms", "models", "frameworks", "pytorch", "gpt"],
     // FAISS in the Sales Pitch Generator and Ollama in the Smart HR Tool are
     // known from those repositories, not from the resume.
@@ -811,6 +867,7 @@ const notes: KnowledgeItem[] = [
     body: `AI agents skills listed on his resume: ${SKILL("AI agents")}. Where they were used: the Hindi Semantic Search System has a CrewAI multi-agent metadata pipeline with three agents, a description generator, a category classifier and a quality validator.`,
     anchor: "skills",
     prompt: "What has he built with AI agents?",
+    cue: "AI agents",
     aliases: ["agents", "agent", "orchestration", "crew", "multiagent", "workflow", "workflows"],
     basis: "resume",
   },
@@ -824,6 +881,7 @@ const notes: KnowledgeItem[] = [
     body: `Skills listed on his resume. ML & computer vision: ${SKILL("ML & computer vision")}. Speech & NLP: ${SKILL("Speech & NLP")}. Where they were used: OpenCV and MediaPipe for facial analysis at Aura AI; OpenCV and PyTesseract for the OCR pipeline at Bytical.ai; VGG19 and ResNet50 transfer learning in Eye Disease Classification; Deepgram in the Voice AI Assistant; indic-parler-tts in ATAL AI 2.0; spaCy and BART in the Custom Document AI Chatbot.`,
     anchor: "skills",
     prompt: "Show me his computer vision and speech work.",
+    cue: "Vision and speech",
     aliases: ["vision", "cv", "image", "images", "deep", "learning", "ml", "neural", "network", "networks", "speech", "voice", "nlp", "ocr", "skills"],
     basis: "resume",
   },
@@ -837,6 +895,7 @@ const notes: KnowledgeItem[] = [
     body: `Skills listed on his resume. Backend & data: ${SKILL("Backend & data")}. Cloud & DevOps: ${SKILL("Cloud & DevOps")}. Frontend: ${SKILL("Frontend")}. Analytics: ${SKILL("Analytics")}. Where they were used: FastAPI, PostgreSQL, Redis, Celery and Docker in the Aura AI backend; FastAPI in the Voice AI Assistant and Smart HR Tool; Supabase and Next.js in ATAL AI 2.0; React Native at Aura AI; Power BI dashboards at Kendriya Hindi Sansthan. AWS (ECS/Fargate) is listed on his resume, but no project described here documents where it was used.`,
     anchor: "skills",
     prompt: "What is his backend and deployment experience?",
+    cue: "Backend and cloud",
     aliases: ["backend", "server", "api", "apis", "database", "databases", "cloud", "deployment", "deploy", "devops", "frontend", "full-stack", "fullstack", "web", "mobile", "analytics", "dashboards", "skills", "aws"],
     basis: "resume",
   },
@@ -850,6 +909,7 @@ const notes: KnowledgeItem[] = [
     body: `Bhanu has 2 publications. (1) Rana, B. P., & Mandusia, A. K. (2026). "Transforming Hindi Library Automation: Semantic Search and AI-Enhanced Metadata." Book chapter, 71st Annual ILA International Conference Proceedings, Indian Library Association, New Delhi & Kendriya Hindi Sansthan, Agra, p. 302. He is first author. (2) Kumari, S., Rana, B. P., & Tripathi, M. (2025). "Artificial Intelligence and Human Creativity: A Collaborative or Inhibitory Relationship." Shodh Bhumi, ISSN 3048-6203, Vol. 2, Issue 2, pp. 672–690. He is second author. His resume does not state whether these venues are peer-reviewed.`,
     anchor: "publications",
     prompt: "What has he published?",
+    cue: "Publications",
     aliases: ["papers", "paper", "published", "publication", "journal", "chapter", "author", "writing", "academic", "research", "peer-reviewed"],
     basis: "publication",
   },
@@ -863,6 +923,7 @@ const notes: KnowledgeItem[] = [
     body: `Bhanu has 2 conference presentations. (1) Kumari, S., Kumar, A., & Rana, B. P. "Emerging AI Applications for Legal Self-Help in India." National Conference on the Intersection of AI and Law, Amity Law School, Chhattisgarh, August 2025. It received the Best Paper Award, Technical Session 8; he is a co-author (third author). (2) Rana, B. P. "AI, Technology & Sustainability: A Comparative Study of Neuromorphic Computing and the ATAL AI Web App." 1st International Conference on AI, Law and Sustainability (ICALS), Manipal University Jaipur, with UENP (Brazil) and Nicolaus Copernicus University (Poland), September 2025. He is the sole author.`,
     anchor: "publications",
     prompt: "Tell me about his conference presentations and the Best Paper Award.",
+    cue: "Conference talks",
     aliases: ["award", "awards", "talks", "talk", "presented", "conferences", "prize", "recognition", "research"],
     basis: "publication",
   },
@@ -876,6 +937,7 @@ const notes: KnowledgeItem[] = [
     body: `Bhanu's education, where he studied and his degrees: M.Tech in Computational Science, Dayalbagh Educational Institute, Agra (September 2022 to June 2024), CGPA 8.1. PG Diploma in Big Data & Logistics, Dayalbagh Educational Institute, Agra (September 2021 to August 2022), CGPA 6.8. ITI in Computer Operator & Programming Assistant (COPA), Govt. ITI, Bijnor (August 2020 to August 2021), CGPA 8.8. B.Sc in Physics, Chemistry and Mathematics, MJP Rohilkhand University, Bareilly (August 2017 to October 2020), CGPA 6.0.`,
     anchor: "background",
     prompt: "Where did he study, and what are his degrees?",
+    cue: "Education",
     aliases: ["study", "studied", "degree", "degrees", "university", "college", "qualification", "qualifications", "masters", "master", "graduate", "cgpa", "grades", "academic"],
     basis: "resume",
   },
@@ -889,6 +951,7 @@ const notes: KnowledgeItem[] = [
     body: `Certifications listed on his resume: OCI 2025 Certified AI Foundations Associate, Oracle (2025). Generative AI Mastermind, Outskill (2025). Full Stack Web Development (Delta), Apna College (2025). AWS Cloud Practitioner Essentials, AWS (2024).`,
     anchor: "background",
     prompt: "Which certifications does he hold?",
+    cue: "Certifications",
     aliases: ["certificates", "certificate", "certified", "certification", "courses", "course", "training"],
     basis: "resume",
   },
@@ -902,6 +965,7 @@ const notes: KnowledgeItem[] = [
     body: `Achievements listed on his resume: Best Paper Award, Amity Law School (2025), for a co-authored paper at the National Conference on the Intersection of AI and Law. Best Project Showcase, Govt. ITI, Bijnor. Best Performer Student, MIET Kumaun. Student of the Year, LIC.`,
     anchor: "background",
     prompt: "What awards has he received?",
+    cue: "Awards",
     aliases: ["honours", "honors", "recognition", "prizes", "award", "winner", "achievement"],
     basis: "resume",
   },
@@ -915,6 +979,7 @@ const notes: KnowledgeItem[] = [
     body: `Since April 2026 Bhanu volunteers as Programmer & Media Manager at Sahitya Unnayan Sansthan, Chandausi, a Hindi literary and social-development NGO. He leads its technology and digital media: digital platforms, outreach and AI-tool adoption.`,
     anchor: "background",
     prompt: "Does he volunteer anywhere?",
+    cue: "Volunteering",
     aliases: ["volunteering", "volunteers", "community", "literary", "literature", "social", "nonprofit", "non-profit", "outside", "extracurricular"],
     basis: "resume",
   },
@@ -934,6 +999,7 @@ const notes: KnowledgeItem[] = [
     ],
     anchor: "contact",
     prompt: "How do I contact him and get his resume?",
+    cue: "Contact and resume",
     // The page writes "resume" plain; visitors may still type the accented
     // word, which the tokenizer keeps as-is, so it is a synonym here (escaped:
     // resume-spelling.test.ts keeps the accented spelling out of the source).
@@ -945,12 +1011,13 @@ const notes: KnowledgeItem[] = [
     kind: "project",
     title: "How this copilot works",
     summary:
-      "This site's assistant: a keyword-and-tag retriever over about two dozen hand-written notes, a Groq-hosted model, and cited answers. No vector database.",
+      "This site's assistant: a keyword-and-tag retriever over {{N}} hand-written notes, a Groq-hosted model, and cited answers. No vector database.",
     tags: ["This site", "Copilot", "RAG", "Retrieval", "Citations", "Next.js", "Groq", "Evaluation"],
-    body: `This portfolio's copilot is a small retrieval-augmented system that Bhanu built with Next.js 16 and TypeScript. The knowledge base is about two dozen hand-written notes drawn from his resume and public repositories. Retrieval is lexical: each question is tokenised, expanded with a small synonym and Hindi-to-English word list, and scored against each note's title, tags and text. It is keyword and tag matching, not embeddings and not a vector database. The whole knowledge base would fit in the model's prompt, so retrieval is not needed for capacity. It is kept because a short numbered list of notes makes every citation checkable, keeps each request inside a small token budget, and is the layer that would be swapped for embeddings if the corpus grew. The project where he did use embeddings and a vector database is the Hindi Semantic Search System (MiniLM and ChromaDB). The top notes are sent with the question to a Groq-hosted open model, which answers with numbered citations. The same scoring function runs in the browser, which is how the index lights up while you type. If the model is unavailable, the site answers from the matching notes directly and says so. Retrieval is checked by golden questions in English, Hindi and Roman-script Hindi: the test suite runs them in CI, and the page recomputes and prints the result on every build.`,
+    body: `This portfolio's copilot is a small retrieval-augmented system that Bhanu built with Next.js 16 and TypeScript. The knowledge base is {{N}} hand-written notes drawn from his resume and public repositories. Retrieval is lexical: each question is tokenised, expanded with a small synonym and Hindi-to-English word list, and scored against each note's title, tags and text. It is keyword and tag matching, not embeddings and not a vector database. The whole knowledge base would fit in the model's prompt, so retrieval is not needed for capacity. It is kept because a short numbered list of notes makes every citation checkable, keeps each request inside a small token budget, and is the layer that would be swapped for embeddings if the corpus grew. The project where he did use embeddings and a vector database is the Hindi Semantic Search System (MiniLM and ChromaDB). The top notes are sent with the question to a Groq-hosted open model, which answers with numbered citations. The same scoring function runs in the browser, which is how the index lights up while you type. If the model is unavailable, the site answers from the matching notes directly and says so. Retrieval is checked by golden questions in English, Hindi and Roman-script Hindi: the test suite runs them in CI, and the page recomputes and prints the result on every build.`,
     links: [{ label: "Source code", href: `${GITHUB}/Bhanu` }],
     anchor: "how",
     prompt: "How does this copilot retrieve and cite, and why no vector database?",
+    cue: "How this works",
     aliases: ["copilot", "assistant", "chatbot", "bot", "site", "website", "portfolio", "implementation", "retrieve", "cite", "citations", "lexical", "keyword", "vector", "database", "architecture"],
     basis: "site",
   },
@@ -960,7 +1027,14 @@ const notes: KnowledgeItem[] = [
  * The notes the copilot reads. A project's working deployment (liveUrl) is
  * put first in its note's links, so the copilot can cite and link the live app.
  */
-export const knowledgeBase: KnowledgeItem[] = withLiveLinks(notes, projects);
+export const knowledgeBase: KnowledgeItem[] = withLiveLinks(notes, projects).map((item) => ({
+  ...item,
+  // The copilot's own note states how many notes there are: counted here, so
+  // adding a note cannot leave it stale. (chat-store's NOTE_COUNT imports this
+  // file, so it cannot be imported back.)
+  summary: item.summary.replaceAll("{{N}}", String(notes.length)),
+  body: item.body.replaceAll("{{N}}", String(notes.length)),
+}));
 
 /**
  * A note's name for chips, captions and lists. The four skill notes share the

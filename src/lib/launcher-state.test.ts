@@ -4,16 +4,24 @@ import {
   CHIP_REST_MS,
   LAUNCHER_INTRO_MS,
   LAUNCHER_NAME,
+  LAUNCHER_TUCK,
+  SUGGESTION_CLEARANCE_PX,
   chipFromScroll,
   chipShown,
   flipFrom,
   glyphLevels,
   introActive,
   launcherView,
+  launcherDescribedBy,
   launcherVisible,
   nextUnseen,
+  suggestionFits,
+  visitDescription,
+  visitPrefills,
+  visitShow,
   type LauncherMode,
 } from "./launcher-state";
+import { CUE_MAX_CHARS, knowledgeBase } from "./knowledge";
 
 describe("launcherView", () => {
   const base = { open: false, busy: false, unseenAnswer: false };
@@ -264,5 +272,107 @@ describe("flipFrom", () => {
     expect(
       flipFrom({ x: 1, y: 1, width: 18, height: 18 }, { ...corner, width: 0 }, 900),
     ).toBeNull();
+  });
+});
+
+describe("a visit suggestion on the launcher", () => {
+  const base = { open: false, busy: false, unseenAnswer: false };
+
+  it("labels the capsule 'Ask my copilot · <cue>', the name kept first (WCAG 2.5.3)", () => {
+    const view = launcherView({ ...base, cue: "ATAL AI pilot" });
+    expect(view.label).toBe("Ask my copilot · ATAL AI pilot");
+    expect(view.name).toBe(LAUNCHER_NAME);
+    expect(view.label.startsWith(view.name)).toBe(true);
+    expect(view.mode).toBe("idle");
+  });
+
+  it("every note's cue makes a label that starts with the name", () => {
+    for (const item of knowledgeBase) {
+      const view = launcherView({ ...base, cue: item.cue });
+      expect(view.label.startsWith(LAUNCHER_NAME)).toBe(true);
+      expect(view.label.length).toBeLessThanOrEqual(LAUNCHER_NAME.length + 3 + CUE_MAX_CHARS);
+    }
+  });
+
+  it("only at rest: busy, ready and open keep their own labels", () => {
+    expect(launcherView({ ...base, busy: true, cue: "x" }).label).toBe(
+      "Ask my copilot · answering…",
+    );
+    expect(launcherView({ ...base, unseenAnswer: true, cue: "x" }).label).toBe(
+      "Ask my copilot · answer ready",
+    );
+    expect(launcherView({ ...base, open: true, cue: "x" }).label).toBe(LAUNCHER_NAME);
+    expect(launcherView({ ...base, cue: "" }).label).toBe(LAUNCHER_NAME);
+    expect(launcherView({ ...base, cue: null }).label).toBe(LAUNCHER_NAME);
+  });
+
+  it("describes the suggestion in words, after the name", () => {
+    expect(visitDescription("How does the Hindi search work?", true)).toBe(
+      "Suggested from what you are reading: How does the Hindi search work? Opens with the question ready to send.",
+    );
+  });
+
+  it("promises a ready question only when the press fills it in", () => {
+    // The dot with no thread leaves it to the "From your visit" starter.
+    expect(visitPrefills("dot", false)).toBe(false);
+    expect(visitPrefills("dot", true)).toBe(true);
+    expect(visitPrefills("label", false)).toBe(true);
+    expect(visitPrefills("label", true)).toBe(true);
+    expect(visitDescription("How does the Hindi search work?", false)).toBe(
+      "Suggested from what you are reading: How does the Hindi search work? It waits among the suggested questions when the copilot opens.",
+    );
+    expect(visitDescription("Q?", false)).not.toMatch(/ready to send/);
+  });
+
+  it("joins the state and visit descriptions, never replacing the state one", () => {
+    expect(launcherDescribedBy({ state: false, visit: false })).toBeUndefined();
+    expect(launcherDescribedBy({ state: true, visit: false })).toBe("copilot-launcher-state");
+    expect(launcherDescribedBy({ state: false, visit: true })).toBe("copilot-launcher-visit");
+    expect(launcherDescribedBy({ state: true, visit: true })).toBe(
+      "copilot-launcher-state copilot-launcher-visit",
+    );
+  });
+
+  describe("suggestionFits", () => {
+    // 1440 wide: the hex box sits 24px in from the right edge, the text
+    // column ends at 1142.
+    const hexWidth = 72;
+    const hexLeft = 1440 - 24 - hexWidth;
+    const tuck = hexWidth * LAUNCHER_TUCK;
+
+    it("fits when the capsule's left end stays clear of the text column", () => {
+      const room = hexLeft + tuck - (1142 + SUGGESTION_CLEARANCE_PX);
+      const chipWidth = 150;
+      expect(
+        suggestionFits({ hexLeft, hexWidth, chipWidth, suffixWidth: room - chipWidth, measureRight: 1142 }),
+      ).toBe(true);
+      expect(
+        suggestionFits({ hexLeft, hexWidth, chipWidth, suffixWidth: room - chipWidth + 1, measureRight: 1142 }),
+      ).toBe(false);
+    });
+
+    it("does not fit on junk measures", () => {
+      expect(
+        suggestionFits({ hexLeft: Number.NaN, hexWidth, chipWidth: 150, suffixWidth: 10, measureRight: 1142 }),
+      ).toBe(false);
+      expect(
+        suggestionFits({ hexLeft, hexWidth: 0, chipWidth: 150, suffixWidth: 10, measureRight: 1142 }),
+      ).toBe(false);
+    });
+  });
+
+  describe("visitShow", () => {
+    it("is the capsule label on a laptop with room, the dot otherwise, nothing when none is live", () => {
+      expect(visitShow({ live: true, mode: "idle", compact: false, fits: true })).toBe("label");
+      expect(visitShow({ live: true, mode: "idle", compact: false, fits: false })).toBe("dot");
+      expect(visitShow({ live: true, mode: "idle", compact: true, fits: true })).toBe("dot");
+      expect(visitShow({ live: false, mode: "idle", compact: false, fits: true })).toBe("none");
+    });
+
+    it("gives way to every other state", () => {
+      for (const mode of ["busy", "ready", "open"] as LauncherMode[]) {
+        expect(visitShow({ live: true, mode, compact: false, fits: true })).toBe("none");
+      }
+    });
   });
 });

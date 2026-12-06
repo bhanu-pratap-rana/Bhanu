@@ -2,8 +2,9 @@
 // Loaded lazily after the page is interactive; nothing on the page depends
 // on it. It reads a mutable `inputs` object each frame and eases toward it.
 // Where it sits and how present it is come in `inputs.presence`
-// (src/lib/core-stage.ts resolveCoreStage); it draws only inside the
-// cluster's screen rect, and clears once when it stops drawing.
+// (src/lib/core-stage.ts resolveCoreStage: the hero, the copilot's dock, the
+// side stage, or a flight between them); it draws only inside the cluster's
+// screen rect, and clears once when it stops drawing.
 
 import {
   AddEquation,
@@ -19,6 +20,7 @@ import {
   InstancedMesh,
   LineBasicMaterial,
   LineSegments,
+  LinearSRGBColorSpace,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -72,7 +74,7 @@ import {
   prismHopDelay,
   signalAlpha,
 } from "@/lib/core-neural";
-import { PRISM_SHADE_GLSL, SHADE } from "@/lib/core-shading";
+import { FLOOR_SHADE_GLSL, PRISM_SHADE_GLSL, SHADE, contactShadowColor } from "@/lib/core-shading";
 import { approach } from "@/lib/scene-state";
 
 export type Stage = { cx: number; cy: number; r: number };
@@ -84,6 +86,12 @@ export type CoreInputs = {
   section: Float32Array;
   /** Hovered note, or -1. */
   hover: number;
+  /**
+   * Reading lift target per note, 0..1: it lives at the row on the reading
+   * line (the side stage). It feeds the hover channel (the larger of the
+   * two wins), so a raised cell looks and rises exactly like a hovered one.
+   */
+  lift: Float32Array;
   /**
    * Where the core is and how present it is (resolveCoreStage). Written in
    * place; the renderer follows it exactly and reads nothing else for it.
@@ -251,6 +259,9 @@ const prismFragment = /* glsl */ `
 
     float fres = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 2.5);
     float lambert = max(dot(N, normalize(vec3(-0.45, 0.8, 0.4))), 0.0);
+    // Across the top toward the key light (the prisms are never rotated, so
+    // local xz is world xz): the glass sheen's gradient.
+    float across = clamp(dot(vLocal.xz, normalize(vec2(-0.45, 0.4))) / R, -1.0, 1.0);
 
     // Edges: the rim of the top face and the vertical corners.
     float ang = atan(vLocal.z, vLocal.x);
@@ -260,7 +271,7 @@ const prismFragment = /* glsl */ `
     float rim = smoothstep(0.86, 0.95, d) * top;
     float edge = max(max(rim, rimTop), corner * 0.6);
 
-    vec3 col = shadePrism(top, side, d, vLocal.y, fres, lambert, edge, vGlow, vSect, vHover);
+    vec3 col = shadePrism(top, side, d, across, vLocal.y, fres, lambert, edge, vGlow, vSect, vHover);
     gl_FragColor = vec4(col, 1.0);
     #include <colorspace_fragment>
     // The core's fade, premultiplied (the canvas is): opaque prisms still
@@ -304,12 +315,16 @@ const floorVertex = /* glsl */ `
 const floorFragment = /* glsl */ `
   uniform vec3 uColor;
   uniform float uAlpha;
+  uniform vec3 uShadowColor;
+  uniform float uShadow;
   varying vec2 vUv;
+
+  // The pool, ring and contact shadow, shared with their JS mirror (src/lib/core-shading.ts).
+  ${FLOOR_SHADE_GLSL}
+
   void main() {
     float r = distance(vUv, vec2(0.5)) * 2.0;
-    float a = (1.0 - smoothstep(0.0, 1.0, r)) * uAlpha;
-    float ring = (1.0 - smoothstep(0.0, 0.01, abs(r - 0.86))) * 0.35;
-    gl_FragColor = vec4(uColor, a + ring * uAlpha);
+    gl_FragColor = shadeFloor(r);
     #include <colorspace_fragment>
   }
 `;
@@ -809,7 +824,12 @@ export function createCore(
   const floorMat = new ShaderMaterial({
     vertexShader: floorVertex,
     fragmentShader: floorFragment,
-    uniforms: { uColor: { value: new Color() }, uAlpha: { value: 0.18 } },
+    uniforms: {
+      uColor: { value: new Color() },
+      uAlpha: { value: SHADE.FLOOR_ALPHA_DARK },
+      uShadowColor: { value: new Color() },
+      uShadow: { value: 0 },
+    },
     transparent: true,
     depthWrite: false,
     blending: NormalBlending,
@@ -854,6 +874,7 @@ export function createCore(
     glow: new Float32Array(count),
     section: new Float32Array(count),
     hover: -1,
+    lift: new Float32Array(count),
     presence: nonePresence(),
     pointer: { x: 0, y: 0 },
     still: false,
@@ -929,7 +950,8 @@ export function createCore(
   let presented = false;
   // Base strengths from the theme; the core's fade multiplies them each frame.
   let shaftStrength = 0.4;
-  let floorAlpha = 0.16;
+  let floorAlpha: number = SHADE.FLOOR_ALPHA_DARK;
+  let floorShadow: number = SHADE.CONTACT_SHADOW_DARK;
 
   // ---- Fidelity: draw only the cluster's rect, spend the pixels there -------
   const bounds = new Float32Array(BOUND_SAMPLES * 2 * 3);
@@ -998,8 +1020,13 @@ export function createCore(
     shaftStrength = colors.additive ? SHAFT_STRENGTH_WITH_HALOS : 0.4;
     shaftMat.blending = colors.additive ? AdditiveBlending : NormalBlending;
     orbMat.color.set(colors.accent);
-    (floorMat.uniforms.uColor.value as Color).set(colors.edge);
-    floorAlpha = colors.additive ? 0.16 : 0.22;
+    const floorColor = floorMat.uniforms.uColor.value as Color;
+    floorColor.set(colors.edge);
+    // A deep cool shadow under the core (light grounds; core-shading shadeFloor).
+    const [sr, sg, sb] = contactShadowColor([floorColor.r, floorColor.g, floorColor.b]);
+    (floorMat.uniforms.uShadowColor.value as Color).setRGB(sr, sg, sb, LinearSRGBColorSpace);
+    floorAlpha = colors.additive ? SHADE.FLOOR_ALPHA_DARK : SHADE.FLOOR_ALPHA_LIGHT;
+    floorShadow = colors.additive ? SHADE.CONTACT_SHADOW_DARK : SHADE.CONTACT_SHADOW_LIGHT;
     // The tick applies the strengths (times the core's fade) on its next draw.
     shown.opacity = -1;
     dustMat.color.set(colors.mist);
@@ -1170,7 +1197,7 @@ export function createCore(
     for (let i = 0; i < count; i++) {
       const g = approach(glow[i], inputs.glow[i], 6, dt, still);
       const sc = approach(sect[i], inputs.section[i], 4, dt, still);
-      const h = approach(hov[i], inputs.hover === i ? 1 : 0, 12, dt, still);
+      const h = approach(hov[i], Math.max(inputs.hover === i ? 1 : 0, inputs.lift[i]), 12, dt, still);
       if (Math.abs(g - glow[i]) + Math.abs(sc - sect[i]) > 1e-4) easing = true;
       if (Math.abs(h - hov[i]) > 1e-4) moving = true;
       glow[i] = g;
@@ -1225,8 +1252,13 @@ export function createCore(
     const nextAz = approach(az, targetAz, 3, dt, still);
     // Exact: a second, slower ease here would keep tilting after a flight lands.
     const nextEl = Number.isFinite(pres.el) ? pres.el : el;
-    const nextPx = still ? 0 : approach(pointer.x, inputs.pointer.x, 2.5, dt);
-    const nextPy = still ? 0 : approach(pointer.y, inputs.pointer.y, 2.5, dt);
+    // The lean belongs to the stages that move on their own (hero, dock).
+    // In the side stage (and on the way to it) it eases out, so a pointer
+    // crossing the page never redraws a core that is otherwise at rest.
+    const leanX = pres.ambient ? inputs.pointer.x : 0;
+    const leanY = pres.ambient ? inputs.pointer.y : 0;
+    const nextPx = still ? 0 : approach(pointer.x, leanX, 2.5, dt);
+    const nextPy = still ? 0 : approach(pointer.y, leanY, 2.5, dt);
     const cameraMoving =
       Math.abs(nextAz - az) + Math.abs(nextEl - el) +
         Math.abs(nextPx - pointer.x) + Math.abs(nextPy - pointer.y) > 1e-5;
@@ -1352,6 +1384,7 @@ export function createCore(
     shaftMat.uniforms.uStrength.value = shaftStrength * op;
     haloMat.uniforms.uAlpha.value = HALO_ALPHA * op;
     floorMat.uniforms.uAlpha.value = floorAlpha * op;
+    floorMat.uniforms.uShadow.value = floorShadow * op;
     threadMat.opacity = op;
     const pulse = 1 + Math.sin(time * 3) * 0.12;
     orb.scale.setScalar(Math.max(0.001, topGlow) * pulse);

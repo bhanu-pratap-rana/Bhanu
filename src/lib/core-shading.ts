@@ -33,6 +33,11 @@ export type ShadeGeometry = {
   lambert: number;
   /** 0..1: how much this fragment is a drawn edge (the top's rim, a corner). */
   edge: number;
+  /**
+   * Across the top face, -1 on the side away from the key light, 1 on the
+   * side toward it (the glass sheen). 0 when left out.
+   */
+  across?: number;
 };
 
 export type ShadeState = {
@@ -92,6 +97,57 @@ export const SHADE = {
    * of the two would be grey (they are near complements) or magenta.
    */
   VALLEY: 0.35,
+
+  // ---- F6 grade ---------------------------------------------------------------
+  /**
+   * Light grounds: the resting body moves this far (linear) toward the edge
+   * indigo, so #dfe4fb shades as about #c3cbf0: an unlit prism reads on warm
+   * paper instead of disappearing into it. Dark grounds keep the token.
+   */
+  BODY_DEEPEN_LIGHT: 0.28,
+  /** How much of a resting edge is drawn, before any lift. Dark: as before. */
+  EDGE_REST_DARK: 0.45,
+  /** Light grounds draw the resting edges at near full strength: they are the cell's outline there. */
+  EDGE_REST_LIGHT: 0.85,
+  /** Section (cool) light on a top: mist x sect x this. */
+  SECT_MIST_DARK: 0.08,
+  SECT_MIST_LIGHT: 0.45,
+  /** Hover / reading-row lift on a top: mist x hover x this. */
+  HOVER_MIST_DARK: 0.18,
+  HOVER_MIST_LIGHT: 0.5,
+  /** Glass sheen on an unlit top: brightness x (1 + this x across). */
+  GLASS_TOP: 0.12,
+  /** Dark grounds: rim light up the sides at grazing angles (fresnel), edge indigo when unlit, the accent when lit. */
+  RIM_LIGHT: 0.35,
+  /** Split tone: how far an unlit shadow leans blue, and a lit highlight leans warm. */
+  SHADOW_COOL: 0.06,
+  HIGHLIGHT_WARM: 0.05,
+  /**
+   * The tone curve: Narkowicz's ACES fit, with his 0.6 exposure, normalised
+   * so TONE_WHITE maps to 1, applied to the brightest channel (hue holds)
+   * and blended TONE_MIX of the way in: a deeper toe and a soft shoulder,
+   * a grade of the tuned colours, not a new look.
+   */
+  TONE_EXPOSURE: 0.6,
+  TONE_WHITE: 1.2,
+  TONE_MIX: 0.4,
+
+  // ---- Floor --------------------------------------------------------------------
+  /** The floor pool's strength (edge colour, fading out from the centre). */
+  FLOOR_ALPHA_DARK: 0.16,
+  FLOOR_ALPHA_LIGHT: 0.22,
+  /** The floor ring, as a fraction of the floor disc's radius. */
+  FLOOR_RING: 0.86,
+  /** Contact shadow under the core: full strength inside CONTACT_IN, gone by CONTACT_OUT (disc radius units). */
+  CONTACT_IN: 0.35,
+  CONTACT_OUT: 0.8,
+  /** Its strength. Dark grounds: none, the core stands in its own light pool. */
+  CONTACT_SHADOW_DARK: 0,
+  CONTACT_SHADOW_LIGHT: 0.3,
+  /** Its colour: the edge indigo x this, a deep cool shadow... */
+  CONTACT_DEPTH: 0.3,
+  /** ...kept this much of the indigo's chroma (the rest grey): a cool shadow on paper, not a lavender halo. */
+  CONTACT_CHROMA: 0.15,
 } as const;
 
 function glslFloat(n: number): string {
@@ -99,8 +155,8 @@ function glslFloat(n: number): string {
 }
 
 /**
- * The prism's shading, GLSL (warmPath and shadePrism). Expects the uniforms uBody, uEdge, uMist,
- * uAccent, uHot, uRim, uAdd, uDim and uGlowScale to be declared before it.
+ * The prism's shading, GLSL (warmPath, the F6 grade and shadePrism). Expects the uniforms uBody,
+ * uEdge, uMist, uAccent, uHot, uRim, uAdd, uDim and uGlowScale to be declared before it.
  * `glow` is the note's undimmed glow; uGlowScale dims its light only.
  */
 export const PRISM_SHADE_GLSL = /* glsl */ `
@@ -122,7 +178,36 @@ export const PRISM_SHADE_GLSL = /* glsl */ `
     return c * mix(valley, 1.0, smoothstep(0.0, 0.6, u));
   }
 
-  vec3 shadePrism(float top, float side, float d, float y, float fres, float lambert,
+  // Narkowicz's ACES fit, one channel.
+  float acesFit(float x) {
+    return x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14);
+  }
+
+  // The tone curve: ACES-style toe and shoulder, normalised so the white
+  // point maps to 1, blended part of the way in from the plain (clamped)
+  // value. Never above 1 and never decreasing.
+  float toneCurve(float x) {
+    float e = ${glslFloat(SHADE.TONE_EXPOSURE)};
+    float t = min(1.0, acesFit(max(x, 0.0) * e) / acesFit(${glslFloat(SHADE.TONE_WHITE)} * e));
+    return mix(min(max(x, 0.0), 1.0), t, ${glslFloat(SHADE.TONE_MIX)});
+  }
+
+  // Applied to the brightest channel and scaled through: hue and saturation
+  // hold, and no channel clips on its own.
+  vec3 toneMap(vec3 c) {
+    float peak = max(c.r, max(c.g, c.b));
+    if (peak <= 1e-5) return c;
+    return c * (toneCurve(peak) / peak);
+  }
+
+  // Shadows lean blue, highlights lean warm, each by a few percent.
+  vec3 splitTone(vec3 c, float shadow, float highlight) {
+    c *= vec3(1.0) + vec3(-1.0, -0.4, 1.0) * (${glslFloat(SHADE.SHADOW_COOL)} * shadow);
+    c *= vec3(1.0) + vec3(1.0, 0.2, -1.0) * (${glslFloat(SHADE.HIGHLIGHT_WARM)} * highlight);
+    return c;
+  }
+
+  vec3 shadePrism(float top, float side, float d, float across, float y, float fres, float lambert,
                   float edge, float glow, float sect, float hover) {
     // Hue from the note's own glow, light from its glow as shown.
     float w = smoothstep(0.0, ${glslFloat(SHADE.WARM_ONSET)}, clamp(glow, 0.0, 1.0));
@@ -132,18 +217,26 @@ export const PRISM_SHADE_GLSL = /* glsl */ `
     vec3 warmBody = uRim * mix(${glslFloat(SHADE.WARM_BODY_LIGHT)}, ${glslFloat(SHADE.WARM_BODY_DARK)}, uAdd);
     vec3 warmTint = uRim * ${glslFloat(SHADE.WARM_TINT)};
     vec3 deepCold = uEdge * mix(${glslFloat(SHADE.DEEP_INDIGO_LIGHT)}, ${glslFloat(SHADE.DEEP_INDIGO_DARK)}, uAdd);
-    vec3 body = warmPath(uBody, deepCold, warmBody, w);
+    // On paper the resting body is a step deeper, toward the edge indigo.
+    vec3 restBody = mix(uBody, uEdge, ${glslFloat(SHADE.BODY_DEEPEN_LIGHT)} * (1.0 - uAdd));
+    vec3 body = warmPath(restBody, deepCold, warmBody, w);
     vec3 tint = warmPath(uEdge, deepCold, warmTint, w);
 
     vec3 col = body * (0.55 + 0.75 * lambert);
     col = mix(col, tint, fres * 0.4);
     col *= mix(1.0, mix(0.45, 1.0, y), side);
     col = mix(col, tint, top * 0.18);
+    // An unlit top is glass: lighter toward the key light, deeper away.
+    col *= 1.0 + ${glslFloat(SHADE.GLASS_TOP)} * across * top * cold;
+    // Dark grounds: rim light up the sides at grazing angles, from the
+    // prism's own light (edge indigo, or the accent once it is lit).
+    col += warmPath(uEdge, deepCold, uAccent, w) * (fres * side * ${glslFloat(SHADE.RIM_LIGHT)} * uAdd);
 
     float lift = max(max(sect * 0.7, g), hover);
     vec3 edgeCol = mix(uEdge, uMist, max(sect, hover));
     edgeCol = warmPath(edgeCol, deepCold, uRim, w);
-    col = mix(col, edgeCol, edge * (0.45 + 0.55 * lift));
+    float edgeRest = mix(${glslFloat(SHADE.EDGE_REST_LIGHT)}, ${glslFloat(SHADE.EDGE_REST_DARK)}, uAdd);
+    col = mix(col, edgeCol, edge * (edgeRest + (1.0 - edgeRest) * lift));
 
     // Warm light from inside a note the copilot touched: on the top hot at
     // the centre, accent, rim at the edge; up the sides rim to accent.
@@ -154,16 +247,44 @@ export const PRISM_SHADE_GLSL = /* glsl */ `
     float inner = (top * (0.45 + 0.55 * (1.0 - d)) + side * ${glslFloat(SHADE.SIDE_INNER)} * y) * smoothstep(0.5, 1.0, w);
     col = mix(col, warm, clamp(g * inner, 0.0, 1.0) * ${glslFloat(SHADE.WARM_MIX)});
     col += uAccent * g * inner * ${glslFloat(SHADE.ADD_LIGHT)} * uAdd;
-    col = mix(col, uMist, (sect * 0.08 + hover * 0.18) * top * cold);
+    float sectMist = mix(${glslFloat(SHADE.SECT_MIST_LIGHT)}, ${glslFloat(SHADE.SECT_MIST_DARK)}, uAdd);
+    float hoverMist = mix(${glslFloat(SHADE.HOVER_MIST_LIGHT)}, ${glslFloat(SHADE.HOVER_MIST_DARK)}, uAdd);
+    col = mix(col, uMist, (sect * sectMist + hover * hoverMist) * top * cold);
 
     // As the core settles it dims, but what the copilot touched stays lit.
     col = mix(body * 0.6 + col * 0.4, col, mix(uDim, 1.0, g * 0.7));
+
+    // The grade: cool shadows on the cold side, warm highlights on the lit
+    // side (never both on one fragment past the hand-over), then the curve.
+    float shade = clamp((1.0 - lambert) * (side + top * 0.3), 0.0, 1.0) * cold;
+    float bright = clamp(g * inner, 0.0, 1.0) * w;
+    col = splitTone(col, shade, bright);
+    col = toneMap(col);
 
     // A lit fragment is scaled, not clipped: its hue holds and it never
     // reaches white.
     float peak = max(col.r, max(col.g, col.b));
     col *= mix(1.0, min(1.0, ${glslFloat(SHADE.LIT_PEAK)} / max(peak, 1e-4)), w);
     return col;
+  }
+`;
+
+/**
+ * The floor fragment (shadeFloor): the edge-coloured pool and ring, over a
+ * contact shadow under the core. Expects the uniforms uColor (edge), uAlpha
+ * (pool strength x fade), uShadowColor and uShadow (shadow strength x fade).
+ * `r` is 0 at the centre of the floor disc, 1 at its rim.
+ */
+export const FLOOR_SHADE_GLSL = /* glsl */ `
+  vec4 shadeFloor(float r) {
+    float pool = (1.0 - smoothstep(0.0, 1.0, r)) * uAlpha;
+    float ring = (1.0 - smoothstep(0.0, 0.01, abs(r - ${glslFloat(SHADE.FLOOR_RING)}))) * 0.35 * uAlpha;
+    float a = pool + ring;
+    float sh = (1.0 - smoothstep(${glslFloat(SHADE.CONTACT_IN)}, ${glslFloat(SHADE.CONTACT_OUT)}, r)) * uShadow;
+    // The pool's light lies over the shadow.
+    float alpha = a + sh * (1.0 - a);
+    vec3 col = (uColor * a + uShadowColor * (sh * (1.0 - a))) / max(alpha, 1e-4);
+    return vec4(col, alpha);
   }
 `;
 
@@ -196,27 +317,59 @@ export function warmth(glow: number): number {
   return smoothstep(0, SHADE.WARM_ONSET, clamp01(glow));
 }
 
+/** PRISM_SHADE_GLSL's acesFit: Narkowicz's ACES fit, one channel. */
+function acesFit(x: number): number {
+  return (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+}
+
+/** PRISM_SHADE_GLSL's toneCurve: 0 -> 0, never decreasing, never above 1 (TONE_WHITE -> 1). */
+export function toneCurve(x: number): number {
+  const v = Math.max(x, 0);
+  const e = SHADE.TONE_EXPOSURE;
+  const t = Math.min(1, acesFit(v * e) / acesFit(SHADE.TONE_WHITE * e));
+  return mixN(Math.min(v, 1), t, SHADE.TONE_MIX);
+}
+
+/** PRISM_SHADE_GLSL's toneMap: the curve on the brightest channel, scaled through (hue holds). */
+export function toneMap(c: Rgb): Rgb {
+  const peak = Math.max(c[0], c[1], c[2]);
+  if (peak <= 1e-5) return c;
+  return scale(c, toneCurve(peak) / peak);
+}
+
+/** PRISM_SHADE_GLSL's splitTone: shadow (0..1) leans blue, highlight (0..1) leans warm. */
+export function splitTone(c: Rgb, shadow: number, highlight: number): Rgb {
+  const k = SHADE.SHADOW_COOL * shadow;
+  const h = SHADE.HIGHLIGHT_WARM * highlight;
+  return [c[0] * (1 - k) * (1 + h), c[1] * (1 - 0.4 * k) * (1 + 0.2 * h), c[2] * (1 + k) * (1 - h)];
+}
+
 /** PRISM_SHADE_GLSL's shadePrism, line for line. Linear RGB in and out. */
 export function shadePrism(c: ShadeColors, geo: ShadeGeometry, s: ShadeState): Rgb {
   const { top, side, d, y, fres, lambert, edge } = geo;
+  const across = geo.across ?? 0;
   const w = warmth(s.glow);
   const g = clamp01(s.glow * s.glowScale);
   const cold = 1 - smoothstep(0, 0.5, w);
   const warmBody = scale(c.rim, mixN(SHADE.WARM_BODY_LIGHT, SHADE.WARM_BODY_DARK, c.add));
   const warmTint = scale(c.rim, SHADE.WARM_TINT);
   const deepCold = scale(c.edge, mixN(SHADE.DEEP_INDIGO_LIGHT, SHADE.DEEP_INDIGO_DARK, c.add));
-  const body = warmPath(c.body, deepCold, warmBody, w);
+  const restBody = mix(c.body, c.edge, SHADE.BODY_DEEPEN_LIGHT * (1 - c.add));
+  const body = warmPath(restBody, deepCold, warmBody, w);
   const tint = warmPath(c.edge, deepCold, warmTint, w);
 
   let col = scale(body, 0.55 + 0.75 * lambert);
   col = mix(col, tint, fres * 0.4);
   col = scale(col, mixN(1, mixN(0.45, 1, y), side));
   col = mix(col, tint, top * 0.18);
+  col = scale(col, 1 + SHADE.GLASS_TOP * across * top * cold);
+  col = add(col, scale(warmPath(c.edge, deepCold, c.accent, w), fres * side * SHADE.RIM_LIGHT * c.add));
 
   const lift = Math.max(Math.max(s.sect * 0.7, g), s.hover);
   let edgeCol = mix(c.edge, c.mist, Math.max(s.sect, s.hover));
   edgeCol = warmPath(edgeCol, deepCold, c.rim, w);
-  col = mix(col, edgeCol, edge * (0.45 + 0.55 * lift));
+  const edgeRest = mixN(SHADE.EDGE_REST_LIGHT, SHADE.EDGE_REST_DARK, c.add);
+  col = mix(col, edgeCol, edge * (edgeRest + (1 - edgeRest) * lift));
 
   const mid = SHADE.MID_STOP;
   const warmTop = mix(mix(c.hot, c.accent, smoothstep(0, mid, d)), c.rim, smoothstep(mid, 1, d));
@@ -224,12 +377,51 @@ export function shadePrism(c: ShadeColors, geo: ShadeGeometry, s: ShadeState): R
   const inner = (top * (0.45 + 0.55 * (1 - d)) + side * SHADE.SIDE_INNER * y) * smoothstep(0.5, 1, w);
   col = mix(col, warm, clamp01(g * inner) * SHADE.WARM_MIX);
   col = add(col, scale(c.accent, g * inner * SHADE.ADD_LIGHT * c.add));
-  col = mix(col, c.mist, (s.sect * 0.08 + s.hover * 0.18) * top * cold);
+  const sectMist = mixN(SHADE.SECT_MIST_LIGHT, SHADE.SECT_MIST_DARK, c.add);
+  const hoverMist = mixN(SHADE.HOVER_MIST_LIGHT, SHADE.HOVER_MIST_DARK, c.add);
+  col = mix(col, c.mist, (s.sect * sectMist + s.hover * hoverMist) * top * cold);
 
   col = mix(add(scale(body, 0.6), scale(col, 0.4)), col, mixN(s.dim, 1, g * 0.7));
 
+  const shade = clamp01((1 - lambert) * (side + top * 0.3)) * cold;
+  const bright = clamp01(g * inner) * w;
+  col = splitTone(col, shade, bright);
+  col = toneMap(col);
+
   const peak = Math.max(col[0], col[1], col[2]);
   return scale(col, mixN(1, Math.min(1, SHADE.LIT_PEAK / Math.max(peak, 1e-4)), w));
+}
+
+/** The contact shadow's strength at floor radius r (0 centre, 1 rim), before the core's fade. `add` as in ShadeColors. */
+export function contactShadow(r: number, add: number): number {
+  return (1 - smoothstep(SHADE.CONTACT_IN, SHADE.CONTACT_OUT, r)) * mixN(SHADE.CONTACT_SHADOW_LIGHT, SHADE.CONTACT_SHADOW_DARK, add);
+}
+
+/**
+ * The contact shadow's colour (the renderer's uShadowColor), linear: the
+ * edge indigo, mostly greyed (CONTACT_CHROMA) and darkened (CONTACT_DEPTH).
+ */
+export function contactShadowColor(edge: Rgb): Rgb {
+  const lum = 0.2126 * edge[0] + 0.7152 * edge[1] + 0.0722 * edge[2];
+  return scale(mix([lum, lum, lum], edge, SHADE.CONTACT_CHROMA), SHADE.CONTACT_DEPTH);
+}
+
+/**
+ * FLOOR_SHADE_GLSL's shadeFloor, with the uniforms the renderer sets:
+ * pool = edge at FLOOR_ALPHA x fade, shadow = contactShadowColor(edge) at
+ * contactShadow x fade. Linear colour and straight (not premultiplied) alpha.
+ */
+export function shadeFloor(c: Pick<ShadeColors, "edge" | "add">, r: number, fade: number): { color: Rgb; alpha: number } {
+  const uAlpha = mixN(SHADE.FLOOR_ALPHA_LIGHT, SHADE.FLOOR_ALPHA_DARK, c.add) * fade;
+  const uShadow = mixN(SHADE.CONTACT_SHADOW_LIGHT, SHADE.CONTACT_SHADOW_DARK, c.add) * fade;
+  const shadowColor = contactShadowColor(c.edge);
+  const pool = (1 - smoothstep(0, 1, r)) * uAlpha;
+  const ring = (1 - smoothstep(0, 0.01, Math.abs(r - SHADE.FLOOR_RING))) * 0.35 * uAlpha;
+  const a = pool + ring;
+  const sh = (1 - smoothstep(SHADE.CONTACT_IN, SHADE.CONTACT_OUT, r)) * uShadow;
+  const alpha = a + sh * (1 - a);
+  const color = scale(add(scale(c.edge, a), scale(shadowColor, sh * (1 - a))), 1 / Math.max(alpha, 1e-4));
+  return { color, alpha };
 }
 
 // ---- Colour helpers (three.js's sRGB transfer functions) -----------------------
