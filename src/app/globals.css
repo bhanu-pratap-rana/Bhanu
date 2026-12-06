@@ -8,9 +8,17 @@
 @theme inline {
   --color-ground: var(--ground);
   --color-surface: var(--surface);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-surface-4: var(--surface-4);
   --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
+  --color-mark-accent: var(--mark-accent);
+  --color-mark-cool: var(--mark-cool);
   --color-on-accent: var(--on-accent);
   --color-wash: var(--wash);
   --color-hairline: var(--hairline);
@@ -32,16 +40,46 @@
 @layer base {
   /* Night is the default: the 3D core reads best on it. Light is a choice
      the visitor makes with the toggle, and is remembered. */
+  /* Colour ladders (src/lib/palette.test.ts holds every pair to its bar).
+     Surfaces, each a few % lighter and a touch warmer as it rises:
+       ground     the page
+       surface-1  raised: cards, an alternate section
+       surface-2  panel: the copilot window, the compact bar, the launcher
+       surface-3  overlay: tooltips, menus
+       surface-4  inset: a well cut into a panel (the composer)
+     Ink: ink >= 12:1, ink-2 >= 7:1, ink-3 >= 4.5:1 on every surface.
+     Accents, never both on one element:
+       accent       text and fills the copilot touched (marigold)
+       mark-accent  state marks the copilot touched: live dot, launcher
+                    rim, scroll-spy underline (>= 3:1 on every surface)
+       mark-cool    focus, hover, the reading-row tick (>= 3:1)
+       scene-*      the WebGL core and decoration only
+     The old names stay: surface is the panel, muted is ink-2. Tokens that
+     only point at others are declared here once and follow the theme. */
   :root {
     color-scheme: dark;
     --ground: #060a1c;
-    --surface: #0e1534;
+    --surface-1: #0b0f29;
+    --surface-2: #111535;
+    --surface-3: #191c41;
+    --surface-4: #030614;
+    --surface: var(--surface-2);
     --ink: #eef2ff;
-    --muted: #a9b3d9;
+    --ink-2: #a9b3d9;
+    --ink-3: #8b94b5;
+    --muted: var(--ink-2);
     /* Marigold: the copilot touched this. */
     --accent: #ffb21f;
+    --mark-accent: #ffb21f;
+    --mark-cool: #7fe6ff;
     --on-accent: #1a1203;
     --hairline: #1f2a5c;
+    /* A 1px rule that fades out at both ends (a background image). */
+    --hairline-fade: linear-gradient(90deg, transparent, var(--hairline) 12%, var(--hairline) 88%, transparent);
+    /* Tinted translucent panel plus its top highlight line. No
+       backdrop-filter over the canvas (cost), over plain page it may blur. */
+    --glass: color-mix(in oklab, var(--surface-2) 86%, transparent);
+    --glass-highlight: color-mix(in oklab, var(--ink) 10%, transparent);
     --control: #6271a8;
     --danger: #ff8a70;
     --wash: color-mix(in oklab, var(--accent) 10%, var(--surface));
@@ -56,22 +94,41 @@
     --scene-accent: #ffa51f;
     --scene-hot: #ffd45e;
     --scene-rim: #ff8a1f;
-    /* A cool aurora, at low strength, so the marigold pops. */
+    /* A graded field, top layer first: a 3% static grain (inline SVG, no
+       network) so the long gradients do not band, a faint vignette, one
+       warm glow behind the hero core, a cool aurora at low strength so the
+       marigold pops, and deep indigo at the top falling off to near-black.
+       Every layer is modelled in src/lib/contrast.ts and text and marks
+       are checked over its worst point. */
     --backdrop:
-      radial-gradient(70vw 60vh at 72% 18%, color-mix(in srgb, #2b2fa8 55%, transparent) 0%, transparent 66%),
-      radial-gradient(55vw 45vh at 8% 92%, color-mix(in srgb, #0b5a73 55%, transparent) 0%, transparent 70%),
-      radial-gradient(40vw 35vh at 95% 85%, color-mix(in srgb, #4a1d73 45%, transparent) 0%, transparent 72%);
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)' opacity='0.03'/%3E%3C/svg%3E") 0 0 / 180px 180px,
+      radial-gradient(85vw 80vh at 50% 42%, transparent 60%, color-mix(in srgb, #010208 60%, transparent) 100%),
+      radial-gradient(40vw 45vh at 68% 42%, color-mix(in srgb, #ff8a1f 10%, transparent) 0%, transparent 70%),
+      radial-gradient(70vw 60vh at 72% 18%, color-mix(in srgb, #2b2fa8 40%, transparent) 0%, transparent 66%),
+      radial-gradient(55vw 45vh at 8% 92%, color-mix(in srgb, #0b5a73 36%, transparent) 0%, transparent 70%),
+      linear-gradient(to bottom, color-mix(in srgb, #121a5e 38%, transparent) 0%, transparent 55%);
   }
 
   :root[data-theme="light"] {
     color-scheme: light;
-    --ground: #eef1fb;
-    --surface: #ffffff;
+    /* Warm paper, deep indigo ink. */
+    --ground: #f5f1e8;
+    --surface-1: #f9f5ee;
+    --surface-2: #fcfaf5;
+    --surface-3: #fefdfa;
+    --surface-4: #f0eae0;
     --ink: #0b1233;
-    --muted: #464f70;
-    --accent: #a15c00;
+    --ink-2: #424a6b;
+    --ink-3: #59617d;
+    /* Three accents on paper: a brown that holds 4.5:1 for text, a
+       brighter marigold that holds 3:1 for state marks, and the brightest
+       (scene-accent) for the core and decoration only. */
+    --accent: #965100;
+    --mark-accent: #bc6b00;
+    --mark-cool: #0a7ea4;
     --on-accent: #ffffff;
-    --hairline: #d4dae8;
+    --hairline: #dcd5c9;
+    --glass-highlight: color-mix(in oklab, #ffffff 90%, transparent);
     --control: #7a85a0;
     --danger: #a8321c;
     --wash: color-mix(in oklab, var(--accent) 8%, var(--surface));
@@ -83,14 +140,22 @@
     --scene-accent: #ff9a1a;
     --scene-hot: #ffcf5c;
     --scene-rim: #e8730c;
+    /* The same field on paper: grain, a warm-brown vignette, the warm glow
+       behind the core, one faint cool glow, and a lighter top. */
     --backdrop:
-      radial-gradient(70vw 60vh at 72% 18%, #d9dcff 0%, transparent 66%),
-      radial-gradient(55vw 45vh at 8% 92%, #d3eef6 0%, transparent 70%);
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)' opacity='0.03'/%3E%3C/svg%3E") 0 0 / 180px 180px,
+      radial-gradient(85vw 80vh at 50% 42%, transparent 62%, color-mix(in srgb, #7a5a2a 5%, transparent) 100%),
+      radial-gradient(40vw 45vh at 68% 42%, color-mix(in srgb, #ffc677 20%, transparent) 0%, transparent 70%),
+      radial-gradient(55vw 45vh at 8% 92%, color-mix(in srgb, #d6ebf3 55%, transparent) 0%, transparent 70%),
+      linear-gradient(to bottom, color-mix(in srgb, #ffffff 50%, transparent) 0%, transparent 50%);
   }
 
   html {
     background: var(--ground);
-    scroll-padding-top: 1.5rem;
+    /* Anchor jumps, skip links and focus land below the laptop's compact
+       bar (--bar-h, 0 where there is none), with 1.5rem to spare. Sections
+       and rows set no scroll-margin of their own: this is the one rule. */
+    scroll-padding-top: calc(var(--bar-h, 0px) + 1.5rem);
     scroll-padding-bottom: 6rem;
     -webkit-text-size-adjust: 100%;
   }
@@ -158,8 +223,9 @@
     touch-action: manipulation;
   }
 
+  /* The cool mark (plan-v9 F3): focus is never the copilot's marigold. */
   :focus-visible {
-    outline: 2px solid var(--ink);
+    outline: 2px solid var(--mark-cool);
     outline-offset: 2px;
   }
 
@@ -183,6 +249,51 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+/* ---------- Type scale and bar height ---------------------------------
+   Named steps, the only font sizes the sections use (`text-<step>` below).
+   Phones first; laptops (>= 64rem) get the larger values. cqi resolves
+   where the size is used (inside .page, the page container). The hero's
+   own sizes stay in hero.css, mirrored in src/lib/core-stage.ts. */
+@layer base {
+  html {
+    --fs-page-title: clamp(36px, 5cqi, 56px); /* project h1, 404 h1 */
+    --fs-display-l: 34px; /* section h2 */
+    --fs-display-m: 26px; /* featured project h3 */
+    --fs-title-display: 22px; /* compact project h3 (Eczar) */
+    --fs-title: 20px; /* role h3 */
+    --fs-item: 17px; /* publication, certificate, skill-group names */
+    --fs-subhead: 13px; /* uppercase sub-heads */
+    --fs-body: 16px;
+    --fs-list: 16px; /* links, skill items, list text */
+    --fs-meta: 15px; /* stack, attribution, period, citation, footer */
+    /* The laptop's fixed compact bar (CompactBar.tsx); none on phones. */
+    --bar-h: 0px;
+  }
+
+  @media (min-width: 64rem) {
+    html {
+      --fs-display-l: 46px;
+      --fs-display-m: 32px;
+      --fs-title-display: 24px;
+      --fs-body: 17px;
+      --bar-h: 52px;
+    }
+  }
+}
+
+@theme inline {
+  --text-page-title: var(--fs-page-title);
+  --text-display-l: var(--fs-display-l);
+  --text-display-m: var(--fs-display-m);
+  --text-title-display: var(--fs-title-display);
+  --text-title: var(--fs-title);
+  --text-item: var(--fs-item);
+  --text-subhead: var(--fs-subhead);
+  --text-body: var(--fs-body);
+  --text-list: var(--fs-list);
+  --text-meta: var(--fs-meta);
 }
 
 /* Ordinary link: ink with a quiet underline that firms up on hover. */
@@ -234,6 +345,7 @@
     container: page / inline-size;
     padding-inline: max(1rem, env(safe-area-inset-left))
       max(1rem, env(safe-area-inset-right));
+    font-size: var(--fs-body);
     /* The frame's left edge inside the page box, shared by the header, the
        hero copy and every section (laptops, container >= 56rem). The cqi
        units resolve where it is used, against this container. Mirrored in
@@ -281,7 +393,6 @@
 
   .section {
     padding-top: 4rem;
-    scroll-margin-top: 1rem;
   }
 
   @media (min-width: 64rem) {
@@ -290,8 +401,9 @@
     }
   }
 
+  /* 34px on phones, above the featured project title (26px); 46px laptops. */
   .section-title {
-    font-size: clamp(32px, 6vw, 46px);
+    font-size: var(--fs-display-l);
     font-family: var(--font-display);
     font-weight: 590;
     line-height: 1;
@@ -320,6 +432,441 @@
     to {
       background: transparent;
       box-shadow: 0 0 0 0.75rem transparent;
+    }
+  }
+
+  /* ---------- Buttons ---------------------------------------------------- */
+
+  /* Three kinds only: primary (ink fill), secondary (outline) and the link
+     utility. The hero's "Ask my copilot" is a primary at hero size
+     (hero.css .hero-cta-primary) with the accent ring it shares with the
+     launcher. */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 44px;
+    padding-inline: 1rem;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-size: var(--fs-list);
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color 0.15s ease-out,
+      border-color 0.15s ease-out,
+      transform 0.15s ease-out;
+  }
+
+  .btn:active {
+    transform: scale(0.97);
+  }
+
+  .btn-primary {
+    background: var(--ink);
+    color: var(--ground);
+  }
+
+  .btn-secondary {
+    border-color: var(--control);
+    color: var(--ink);
+  }
+
+  @media (hover: hover) {
+    .btn-primary:hover {
+      background: color-mix(in oklab, var(--ink) 88%, var(--ground));
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--ink);
+    }
+  }
+
+  @media (forced-colors: active) {
+    .btn {
+      border-color: ButtonText;
+    }
+  }
+
+  /* ---------- Sub-heads and labels ---------------------------------------- */
+
+  /* A group label inside a section (Education, Certifications, More work):
+     small, upper case, muted, with a hairline above, so it never reads as a
+     second item title. */
+  .subhead {
+    padding-top: 0.75rem;
+    background: var(--hairline-fade) top / 100% 1px no-repeat;
+    font-size: var(--fs-subhead);
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  /* A divider that fades out at both ends (plan-v9 F5): the footer rule. */
+  .rule-fade {
+    background: var(--hairline-fade) top / 100% 1px no-repeat;
+  }
+
+  @media (forced-colors: active) {
+    .subhead,
+    .rule-fade {
+      background: none;
+      border-top: 1px solid CanvasText;
+    }
+  }
+
+  /* A recognition beside a title (the Best Paper Award): a quiet tint, not
+     the accent, which stays the copilot's. */
+  .award-label {
+    display: inline-block;
+    margin-left: 0.5rem;
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--ink) 9%, transparent);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.45;
+    vertical-align: 0.1em;
+  }
+
+  /* Phones and tablets: the label wraps under the title anyway, so it gets
+     its own line, flush with the title (the inline margin indented it). */
+  @media (max-width: 47.99rem) {
+    .award-label {
+      display: table;
+      margin: 0.375rem 0 0;
+      vertical-align: baseline;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .award-label {
+      border: 1px solid CanvasText;
+    }
+  }
+
+  /* The raw note on a project page, framed as the copilot's source so its
+     third person reads as the machine's, not the page's voice. */
+  .note-card {
+    padding: 1rem 1.25rem 1.125rem;
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+    background: var(--surface-2, var(--surface));
+  }
+
+  .note-card-label {
+    margin-bottom: 0.5rem;
+    font-size: var(--fs-subhead);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  /* The 404's copilot door wears the hero CTA's ring (hero.css). */
+  .ask-copilot-btn {
+    box-shadow:
+      0 0 0 2px var(--ground),
+      0 0 0 3px var(--mark-accent, var(--accent));
+  }
+
+  /* The 404's mark: the copilot's honeycomb with nothing lit. */
+  .not-found-mark .hex-glyph-cell {
+    stroke: var(--control);
+    stroke-width: 2.5;
+  }
+
+  @media (forced-colors: active) {
+    .not-found-mark .hex-glyph-cell {
+      stroke: CanvasText;
+    }
+  }
+
+  /* ---------- Experience: "What I did" ----------------------------------- */
+
+  /* Phones and tablets fold the older roles; the site's own chevron
+     replaces the browser's triangle. Laptops show every role open, with no
+     toggle (RoleDisclosures keeps them open there). */
+  .role-details > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 44px;
+    list-style: none;
+    cursor: pointer;
+    font-size: var(--fs-meta);
+    color: var(--muted);
+  }
+
+  .role-details > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .role-chevron {
+    flex: none;
+    transition: rotate 0.15s ease-out;
+  }
+
+  .role-details[open] > summary .role-chevron {
+    rotate: 180deg;
+  }
+
+  @media (hover: hover) {
+    .role-details > summary:hover {
+      color: var(--ink);
+    }
+  }
+
+  @media (min-width: 64rem) {
+    .role-details > summary {
+      display: none;
+    }
+  }
+
+  /* ---------- Pipeline diagram (PipelineDiagram.tsx) ---------------------- */
+
+  /* Home, laptops only: one 44px row of small hex nodes joined by hairlines.
+     Parts of a system, so no arrowheads. Decorative: the project page's list
+     is the text. */
+  .pipeline-row {
+    display: none;
+  }
+
+  @media (min-width: 64rem) {
+    .pipeline-row {
+      display: flex;
+      align-items: center;
+      height: 44px;
+      margin-top: 0.25rem;
+      overflow: hidden;
+      font-size: 13px;
+      line-height: 1.15;
+      color: var(--ink-3, var(--muted));
+    }
+  }
+
+  /* Shrinks to its label's longest word, never below: a node narrower than
+     its label would let the text run over the next link. */
+  .pipeline-node {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 6px;
+    min-width: auto;
+  }
+
+  /* A label wraps to two lines (about 30px, inside the 44px row) when the
+     row is short of room, rather than being cut with an ellipsis; rows with
+     room keep one line. min-width:auto (min-content) never cuts a word, and
+     display.test.ts keeps every word short (PIPELINE_WORD_MAX). */
+  .pipeline-node-label {
+    min-width: auto;
+    overflow: visible;
+    white-space: normal;
+    text-wrap: balance;
+  }
+
+  .pipeline-hex {
+    flex: none;
+    fill: none;
+    stroke: var(--control);
+    stroke-width: 1.5;
+  }
+
+  .pipeline-link {
+    flex: 1 1 12px;
+    min-width: 8px;
+    max-width: 40px;
+    height: 1px;
+    margin-inline: 8px;
+    background: var(--control);
+  }
+
+  /* Project page: the numbered list becomes hex markers on one vertical
+     connector. */
+  .pipeline-list {
+    padding-block: 0.25rem;
+    border-block: 1px solid var(--hairline);
+  }
+
+  .pipeline-step {
+    display: grid;
+    grid-template-columns: 1.5rem minmax(0, 1fr);
+    column-gap: 0.75rem;
+    padding-block: 0.75rem;
+  }
+
+  @media (min-width: 48rem) {
+    .pipeline-step {
+      grid-template-columns: 1.5rem 12rem minmax(0, 1fr);
+      column-gap: 1.5rem;
+    }
+  }
+
+  /* Phones: beside both the name and the detail under it. */
+  .pipeline-step-mark {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    grid-row: 1 / span 2;
+    padding-top: 0.3em;
+  }
+
+  @media (min-width: 48rem) {
+    .pipeline-step-mark {
+      grid-row: auto;
+    }
+  }
+
+  /* From under this marker to just above the next one. */
+  .pipeline-step:not(:last-child) .pipeline-step-mark::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: calc(0.3em + 16px);
+    bottom: calc(-1.5rem - 0.3em + 4px);
+    width: 1px;
+    background: var(--control);
+  }
+
+  @media (forced-colors: active) {
+    .pipeline-hex {
+      stroke: CanvasText;
+    }
+
+    .pipeline-link,
+    .pipeline-step:not(:last-child) .pipeline-step-mark::after {
+      background: CanvasText;
+    }
+  }
+
+  /* ---------- Compact bar (CompactBar.tsx) -------------------------------- */
+
+  /* Laptops only: a fixed 52px bar (--bar-h) that fades in once the hero has
+     left the view, so the in-flow header never changes and nothing shifts.
+     Its column has the reading column's edges (.measure inside it). A
+     near-opaque panel with the glass top highlight line (plan-v9 F5), no
+     backdrop blur (the 3D canvas is behind it): at the shared --glass's 14%
+     the page's headings and copy ghosted through behind the links. */
+  .compact-bar {
+    display: none;
+  }
+
+  @media (min-width: 64rem) {
+    .compact-bar {
+      display: block;
+      position: fixed;
+      inset-inline: 0;
+      top: 0;
+      z-index: 30;
+      height: var(--bar-h);
+      padding-inline: max(1rem, env(safe-area-inset-left))
+        max(1rem, env(safe-area-inset-right));
+      border-bottom: 1px solid var(--hairline);
+      background: color-mix(in oklab, var(--surface-2) 97%, var(--ground));
+      box-shadow:
+        inset 0 1px 0 var(--glass-highlight),
+        0 10px 24px -18px color-mix(in oklab, var(--ground) 90%, transparent);
+      font-size: var(--fs-meta);
+      opacity: 0;
+      translate: 0 -8px;
+      visibility: hidden;
+      transition:
+        opacity 0.16s ease-out,
+        translate 0.16s ease-out,
+        visibility 0s 0.16s;
+    }
+
+    .compact-bar[data-shown="true"] {
+      opacity: 1;
+      translate: 0 0;
+      visibility: visible;
+      transition:
+        opacity 0.16s ease-out,
+        translate 0.16s ease-out,
+        visibility 0s;
+    }
+  }
+
+  /* The reading column's edges. The bar sits outside .page (no container
+     here), so --frame-inset's formula is restated with % (of the bar's
+     content box, which is the page container's width: same padding, same
+     viewport) in place of cqi; 64rem wide like .measure. Keep in step with
+     .page --frame-inset and core-stage.ts heroInset. */
+  .compact-bar-inner {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    height: 100%;
+    max-width: 64rem;
+    margin-left: calc(max(0px, (100% - 84rem) / 2) + clamp(1.5rem, 5%, 5rem));
+  }
+
+  .compact-bar-links {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+  }
+
+  .compact-bar-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--muted);
+    text-decoration-line: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 6px;
+    text-decoration-color: transparent;
+    transition:
+      color 0.15s ease-out,
+      text-decoration-color 0.15s ease-out;
+  }
+
+  @media (hover: hover) {
+    .compact-bar-link:hover {
+      color: var(--ink);
+    }
+  }
+
+  /* Where you are: the cool mark (warm stays the copilot's), plus ink. */
+  .compact-bar-link[aria-current] {
+    color: var(--ink);
+    text-decoration-color: var(--mark-cool, var(--ink));
+  }
+
+  /* Drawn at 36px so it has 8px of air inside the 52px bar; the ::after
+     keeps the hit area at 44px. */
+  .compact-bar-resume {
+    position: relative;
+    min-height: 36px;
+    margin-left: auto;
+    padding-inline: 0.75rem;
+    font-size: var(--fs-meta);
+    font-weight: 500;
+  }
+
+  .compact-bar-resume::after {
+    content: "";
+    position: absolute;
+    inset: -5px -1px;
+  }
+
+  @media (forced-colors: active) {
+    .compact-bar-link[aria-current] {
+      text-decoration-color: Highlight;
+    }
+  }
+
+  @media print {
+    .compact-bar {
+      display: none;
     }
   }
 

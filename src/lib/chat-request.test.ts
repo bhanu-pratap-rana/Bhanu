@@ -491,6 +491,12 @@ describe("buildSystemPrompt", () => {
     has(/his resume reports/i);
   });
 
+  it("tells the model to leave out a note that does not answer, and never to add a connection", () => {
+    has(
+      /If a retrieved note does not answer the question, leave it out; never add a connection the note does not state\./,
+    );
+  });
+
   it("keeps Aura AI honest", () => {
     has(/Aura AI/);
     has(/never describe .* as launched, shipped or live/i);
@@ -548,7 +554,8 @@ describe("buildSystemPrompt", () => {
   it("keeps answers to what was asked", () => {
     has(/answer only what was asked, from the evidence/i);
     has(/no extra background, no lists of unrelated projects/i);
-    has(/1–4 sentences unless the user asks for depth or pastes a job description/);
+    has(/complete answer, about 90–160 words/);
+    has(/one-fact question .* gets 1–2 sentences/i);
   });
 
   it("writes resume plainly, without accents", () => {
@@ -602,7 +609,7 @@ describe("buildSystemPrompt", () => {
     const rules = buildSystemPrompt("architecture", "");
     // 430: room for the scope line, which names every topic that has a note
     // plus this site and its copilot.
-    expect(rules.split(/\s+/).length).toBeLessThan(430);
+    expect(rules.split(/\s+/).length).toBeLessThan(460);
   });
 
   // The rules part only: the grounding context after it can hold any script.
@@ -676,7 +683,7 @@ describe("buildSystemPrompt", () => {
     const rules = rulesOf(
       buildSystemPrompt("architecture", context, { replyIn: "hi", sources: 0, jobDescription: true }),
     );
-    expect(rules.split(/\s+/).length).toBeLessThan(470);
+    expect(rules.split(/\s+/).length).toBeLessThan(500);
   });
 });
 

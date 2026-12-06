@@ -211,6 +211,7 @@ describe("withLiveLinks", () => {
     links: [{ label: "Code", href: "https://github.com/example/demo" }],
     anchor: "work-demo-fixture",
     prompt: "",
+    cue: "Demo",
     basis: "repo",
   };
 

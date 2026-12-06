@@ -8,6 +8,7 @@ import { Composer } from "@/components/chat/Composer";
 import { IndexLattice } from "@/components/chat/IndexLattice";
 import { NoteDetail } from "@/components/chat/NoteDetail";
 import { Thread } from "@/components/chat/Thread";
+import { useVisit, visitActions } from "@/components/chat/VisitProvider";
 import { HexPortrait } from "@/components/site/HexPortrait";
 import { coreCanDock, useSceneBus } from "@/components/scene/scene-bus";
 import { NOTE_COUNT } from "@/lib/chat-store";
@@ -18,14 +19,47 @@ import {
   knowledgeBase,
   panelStarters,
   profile,
+  starterQuestions,
 } from "@/lib/knowledge";
+
+/**
+ * The visit's suggestion (VisitProvider), first among the starters: on a
+ * phone the launcher only shows a dot, so this is where the suggestion is
+ * read; on a laptop it is still here if the visitor opens the copilot some
+ * other way. Hidden when a starter already asks the same question.
+ */
+function VisitOffer() {
+  const store = useChatStore();
+  const offer = useVisit((v) => v.offer);
+  if (!offer || starterQuestions.some((s) => s.question === offer.prompt)) return null;
+  return (
+    <div className="visit-offer">
+      <p className="visit-offer-label">From your visit</p>
+      <button
+        type="button"
+        onMouseEnter={() => store.setPreview(offer.prompt)}
+        onMouseLeave={() => store.setPreview(null)}
+        onFocus={() => store.setPreview(offer.prompt)}
+        onBlur={() => store.setPreview(null)}
+        onClick={() => {
+          visitActions.takeOffer();
+          void store.ask(offer.prompt);
+        }}
+        className="visit-offer-button tap w-full rounded-md border px-3 py-2 text-left text-[16px] leading-[1.3] text-ink"
+      >
+        {offer.prompt}
+      </button>
+    </div>
+  );
+}
 
 function Starters() {
   const store = useChatStore();
   // One list, in knowledge.ts's order: the recruiter's shortcut sits at
   // JOB_DESCRIPTION_STARTER_INDEX, solid so it is never missed.
   return (
-    <div>
+    <div className="starters">
+      <VisitOffer />
       <p className="text-[15px] leading-[1.4] text-muted">
         Pick a question or ask your own.
       </p>
@@ -154,6 +188,8 @@ export function CopilotPanel({
         <div className="flex min-h-11 items-center gap-1">
           {/* Decorative: the title says whose copilot this is. */}
           <HexPortrait size={32} fit="crop" alt="" className="copilot-avatar" />
+          {/* One line each, whatever the state: the header never changes
+              height when "New chat" appears (its slot is always kept). */}
           <div className="min-w-0 flex-1">
             <h2
               id={titleId}
@@ -162,25 +198,31 @@ export function CopilotPanel({
             >
               Bhanu’s copilot
             </h2>
-            <p className="text-[13px] leading-[1.35] text-muted">
+            <p className="truncate text-[13px] leading-[1.35] text-muted">
               Reads {NOTE_COUNT} notes about Bhanu’s work
             </p>
           </div>
-          {hasThread ? (
-            <button
-              type="button"
-              onClick={() => {
-                store.reset();
-                store.requestFocus();
-                setExpanded(false);
-                setSelectedId(null);
-              }}
-              className="tap inline-flex items-center gap-1.5 rounded-md px-2 text-[14px] text-muted hover:text-ink"
-            >
-              <RotateCcw size={15} aria-hidden="true" />
-              New chat
-            </button>
-          ) : null}
+          {/* Always laid out, so the title never rewraps: hidden (and out of
+              the tab order and the accessibility tree) until there is a
+              thread to clear. A square, so the subtitle keeps one line in
+              the 390px dialog too; the name says what it does. */}
+          <button
+            type="button"
+            onClick={() => {
+              store.reset();
+              store.requestFocus();
+              setExpanded(false);
+              setSelectedId(null);
+            }}
+            aria-label="New chat"
+            title="New chat"
+            disabled={!hasThread}
+            className={`tap-square inline-flex items-center justify-center rounded-md text-muted hover:text-ink ${
+              hasThread ? "" : "invisible"
+            }`}
+          >
+            <RotateCcw size={18} aria-hidden="true" />
+          </button>
           {/* Both hosts close here; the launcher and Escape close too. */}
           <button
             type="button"
@@ -300,7 +342,11 @@ export function CopilotPanel({
         />
       </header>
 
-      <div ref={threadRef} className={`thread ${pad} py-4`}>
+      <div
+        ref={threadRef}
+        className={`thread ${pad} py-4`}
+        data-empty={hasThread ? undefined : "true"}
+      >
         {hasThread ? <Thread /> : <Starters />}
         <div ref={tailRef} aria-hidden="true" />
       </div>

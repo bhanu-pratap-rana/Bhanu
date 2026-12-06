@@ -11,9 +11,10 @@ import {
   useSyncExternalStore,
   type Ref,
 } from "react";
-import { useChat } from "@/components/chat/ChatProvider";
+import { useChat, useChatStore } from "@/components/chat/ChatProvider";
 import { HexGlyph } from "@/components/chat/HexGlyph";
 import { useIndexView } from "@/components/chat/IndexLattice";
+import { useVisit, visitActions } from "@/components/chat/VisitProvider";
 import { DEMO, preloadCore } from "@/components/scene/MemoryCore";
 import { sceneBus, useSceneBus } from "@/components/scene/scene-bus";
 import { glyphFromGlow, hexPoints } from "@/lib/hex-glyph";
@@ -26,9 +27,17 @@ import {
   glyphLevels,
   introActive,
   LAUNCHER_INTRO_MS,
+  LAUNCHER_NAME,
+  LAUNCHER_STATE_ID,
+  LAUNCHER_VISIT_ID,
+  launcherDescribedBy,
   launcherView,
   launcherVisible,
   nextUnseen,
+  suggestionFits,
+  visitDescription,
+  visitPrefills,
+  visitShow,
 } from "@/lib/launcher-state";
 import { coreGlow } from "@/lib/scene-state";
 
@@ -101,6 +110,39 @@ function readCompact(): boolean {
 // phones runs once, not again on every return from the hero).
 let firstShownAt: number | null = null;
 
+// Text widths for the suggestion's fit test, in the capsule's own font.
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+
+function textWidth(text: string, font: string): number {
+  measureCtx ??= document.createElement("canvas").getContext("2d");
+  if (!measureCtx) return Number.NaN;
+  measureCtx.font = font;
+  return measureCtx.measureText(text).width;
+}
+
+/**
+ * Whether "Ask my copilot · <cue>" fits beside the text column (see
+ * suggestionFits). Measured from layout, not transforms: the capsule may be
+ * tucked away (scaled) right now.
+ */
+function measureFit(root: HTMLElement, cue: string): boolean {
+  const button = root.querySelector<HTMLElement>(".launcher-button");
+  const chip = root.querySelector<HTMLElement>(".launcher-chip");
+  const text = root.querySelector<HTMLElement>(".launcher-chip-text");
+  const column = document.querySelector("main .measure");
+  if (!button || !chip || !text || !column) return false;
+  const font = getComputedStyle(text).font;
+  const box = button.getBoundingClientRect();
+  return suggestionFits({
+    hexLeft: box.left,
+    hexWidth: box.width,
+    // The capsule as it is at rest: its padding plus the name.
+    chipWidth: chip.offsetWidth - text.offsetWidth + textWidth(LAUNCHER_NAME, font),
+    suffixWidth: textWidth(` · ${cue}`, font),
+    measureRight: column.getBoundingClientRect().right,
+  });
+}
+
 function boxOf(element: Element) {
   const { x, y, width, height } = element.getBoundingClientRect();
   return { x, y, width, height };
@@ -124,6 +166,11 @@ function motionStill(): boolean {
  * it. Its cells show
  * what the core is lighting; while an answer streams they light in turn,
  * and an answer that arrives while the copilot is closed leaves a dot.
+ *
+ * A visit suggestion (VisitProvider) lights the centre cell and, on a laptop
+ * with room beside the text, reads "Ask my copilot · <cue>"; elsewhere it
+ * is a dot, and the copilot's "From your visit" starter carries it. The
+ * accessible name never changes; the suggestion is in aria-describedby.
  */
 export function CopilotLauncher({
   buttonRef,
@@ -138,7 +185,9 @@ export function CopilotLauncher({
   onPress: () => void;
 }>) {
   const pathname = usePathname();
+  const store = useChatStore();
   const busy = useChat((state) => state.status !== "idle");
+  const hasThread = useChat((state) => state.messages.length > 0);
   const open = useChat((state) => state.open);
   const { view } = useIndexView();
   const demo = useSceneBus((s) => s.demo);
@@ -147,6 +196,10 @@ export function CopilotLauncher({
   const still = useSceneBus((s) => s.paused || s.reduced);
   const used = useSyncExternalStore(subscribeUsed, readUsed, () => false);
   const compact = useSyncExternalStore(subscribeWide, readCompact, () => false);
+  const live = useVisit((v) => v.live);
+  const liveCue = live?.cue ?? null;
+  // The fit test's answer, for the cue it was measured with.
+  const [fit, setFit] = useState<{ cue: string; fits: boolean } | null>(null);
 
   const [sentinelInView, setSentinelInView] = useState(true);
   const [focused, setFocused] = useState(false);
@@ -165,7 +218,17 @@ export function CopilotLauncher({
     });
   }
 
-  const state = launcherView({ open, busy, unseenAnswer: seen.unseen });
+  const rest = launcherView({ open, busy, unseenAnswer: seen.unseen });
+  const visit = visitShow({
+    live: live !== null,
+    mode: rest.mode,
+    compact,
+    fits: fit !== null && fit.cue === liveCue && fit.fits,
+  });
+  const state =
+    visit === "label" && live
+      ? launcherView({ open, busy, unseenAnswer: seen.unseen, cue: live.cue })
+      : rest;
   const visible = launcherVisible({ sentinelInView, open, busy, focused });
   const chip = chipShown({
     used,
@@ -345,6 +408,21 @@ export function CopilotLauncher({
     });
   }, [visible]);
 
+  // Measured once the suggestion is live, and again on resize while it is.
+  useEffect(() => {
+    if (!liveCue || compact) return;
+    const measure = () => {
+      const root = rootRef.current;
+      if (root) setFit({ cue: liveCue, fits: measureFit(root, liveCue) });
+    };
+    const frame = requestAnimationFrame(measure);
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", measure);
+    };
+  }, [liveCue, compact]);
+
   return (
     <div
       ref={rootRef}
@@ -353,6 +431,7 @@ export function CopilotLauncher({
       data-mode={state.mode}
       data-chip={chip ? "true" : "false"}
       data-still={still ? "true" : undefined}
+      data-visit={visit === "none" ? undefined : visit}
     >
       <button
         ref={buttonRef}
@@ -361,10 +440,26 @@ export function CopilotLauncher({
         aria-label={state.name}
         aria-expanded={expanded}
         aria-controls={controlsId}
-        aria-describedby={state.description ? "copilot-launcher-state" : undefined}
+        aria-describedby={launcherDescribedBy({
+          state: Boolean(state.description),
+          visit: visit !== "none",
+        })}
         onClick={() => {
           markUsed();
+          if (visit === "none" || !live) {
+            onPress();
+            return;
+          }
+          // Opens with the suggested question in the field, never sent. The
+          // dot with the starters showing leaves it to the "From your visit"
+          // starter instead, so the visitor sees it before it is theirs.
+          const chat = store.getState();
+          const prefill = visitPrefills(visit, chat.messages.length > 0);
+          visitActions.accept(!prefill);
+          if (prefill && !chat.draft.trim()) store.setDraft(live.prompt);
           onPress();
+          // Opening asks for the field only without a thread.
+          if (prefill && chat.messages.length > 0) store.requestFocus();
         }}
         // Reaching for the door fetches the 3D core, so on a page that has
         // not booted it the window opens with the core flying in rather
@@ -374,17 +469,23 @@ export function CopilotLauncher({
           // A tap, or a closing dialog returning focus, is not :focus-visible.
           setFocusVisible(event.currentTarget.matches(":focus-visible"));
           preloadCore();
+          visitActions.hold(true);
         }}
         onBlur={() => {
           setFocused(false);
           setFocusVisible(false);
+          visitActions.hold(hovered);
         }}
         onPointerEnter={(event) => {
           if (event.pointerType !== "mouse") return;
           setHovered(true);
           preloadCore();
+          visitActions.hold(true);
         }}
-        onPointerLeave={() => setHovered(false)}
+        onPointerLeave={() => {
+          setHovered(false);
+          visitActions.hold(focused);
+        }}
       >
         {/* One object: a capsule growing out of the hex, the hex sitting on
             its right end. Paint order matters (see copilot-window.css): the
@@ -416,7 +517,16 @@ export function CopilotLauncher({
               <span className="launcher-chip-ink" />
               <span className="launcher-chip-gap" />
               <span className="launcher-chip-body" />
-              <span className="launcher-chip-text">{state.label}</span>
+              <span className="launcher-chip-text">
+                {visit === "label" && live ? (
+                  <>
+                    {state.name}
+                    <span className="launcher-chip-visit"> · {live.cue}</span>
+                  </>
+                ) : (
+                  state.label
+                )}
+              </span>
             </span>
           </span>
           <span className="launcher-hex">
@@ -438,15 +548,20 @@ export function CopilotLauncher({
               <span className="launcher-dot" aria-hidden="true" />
             </span>
             <span ref={glyphRef} className="launcher-glyph">
-              <HexGlyph lit={lit} size={36} />
+              <HexGlyph lit={lit} size={36} visit={visit !== "none"} />
             </span>
             <X className="launcher-x" size={26} aria-hidden="true" />
           </span>
         </span>
       </button>
-      <span id="copilot-launcher-state" className="sr-only">
+      <span id={LAUNCHER_STATE_ID} className="sr-only">
         {state.description}
       </span>
+      {visit !== "none" && live ? (
+        <span id={LAUNCHER_VISIT_ID} className="sr-only">
+          {visitDescription(live.prompt, visitPrefills(visit, hasThread))}
+        </span>
+      ) : null}
     </div>
   );
 }

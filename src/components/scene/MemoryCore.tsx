@@ -4,12 +4,14 @@ import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useChat, useChatStore, useIsDesktop } from "@/components/chat/ChatProvider";
 import { useIndexView } from "@/components/chat/IndexLattice";
+import { useVisit } from "@/components/chat/VisitProvider";
 import { countCitations } from "@/components/markdown";
 import type { Core, CoreColors } from "@/components/scene/core-renderer";
 import {
   type CoreStatus,
   PAUSE_KEY,
   coreCanDock,
+  coreInSide,
   sceneBus,
   useSceneBus,
 } from "@/components/scene/scene-bus";
@@ -20,33 +22,44 @@ import {
   type CorePlacement,
   type CorePresence,
   type Rect,
+  SIDE_SECTION_LEVEL,
   answerRipples,
+  coreOverWindow,
   createFlight,
+  createStageMemory,
   dockClip,
   intersectRect,
+  flightCue,
   flightFrom,
   heroCorePlacement,
   heroExitProgress,
   heroTravel,
-  isDocked,
   keepOutAround,
   launcherFootprint,
   launcherRestBox,
   mapRect,
+  pinnedChipWidth,
+  readingTargets,
   resolveCoreStage,
+  samePresence,
+  sideStageBox,
+  sideUnlatched,
   startFlight,
   stepFlight,
   windowLayoutBox,
   windowVisibleRect,
 } from "@/lib/core-stage";
 import { neuralFromSearch } from "@/lib/core-neural";
-import { axialToWorld, hexSpiral, ringOf } from "@/lib/honeycomb";
+import { axialToWorld, hexSpiral, ringOf, sectionOfAnchor } from "@/lib/honeycomb";
 import {
   getProjectBySlug,
   knowledgeBase,
   shortTitle,
   starterQuestions,
 } from "@/lib/knowledge";
+import { LAUNCHER_NAME } from "@/lib/launcher-state";
+import { usePerformance } from "@/lib/performance-store";
+import { readBarHeightPx } from "@/lib/reading-line";
 import { coreGlow, demoFrames, glowTargets, sectionTargets } from "@/lib/scene-state";
 
 const IDS = knowledgeBase.map((item) => item.id);
@@ -72,6 +85,11 @@ const DOCK = "[data-core-dock]";
 const PANEL_HEAD = ".copilot-panel-head";
 /** The launcher's label capsule (CopilotLauncher): part of the hero's keep-out. */
 const LAUNCHER_CHIP = ".launcher-chip";
+const LAUNCHER_CHIP_TEXT = ".launcher-chip-text";
+/** The reading column on the home page: the side stage sits in the gutter right of it. */
+const COLUMN = "main .measure";
+/** A mouse or trackpad: the side stage is a laptop's, like the core's hover. */
+const FINE_POINTER = "(hover: hover) and (pointer: fine)";
 /** Clicks that travel further than this are drags or selections, not taps. */
 const CLICK_SLOP_PX = 5;
 const DOUBLE_CLICK_MS = 260;
@@ -216,11 +234,6 @@ function readDock(): { place: Rect; clip: Rect } | null {
   };
 }
 
-/** Docked or flying, the core is drawn above the window (hero.css: window 40, core 41, launcher 42). */
-function overWindow(kind: CoreKind): boolean {
-  return kind === "dock" || kind === "flight";
-}
-
 type Staging = {
   /** The core's hero placement with the page at the top (viewport px), or null. */
   rest: CorePlacement | null;
@@ -228,6 +241,8 @@ type Staging = {
   travel: number | null;
   /** Where the launcher rests: the core shrinks into it and grows out of it. */
   launcher: Rect;
+  /** The side stage's box (viewport px, fixed), or null where there is none. */
+  side: Rect | null;
 };
 
 function launcherBox(viewW: number): Rect {
@@ -241,18 +256,52 @@ function launcherBox(viewW: number): Rect {
 }
 
 /**
- * Where the hero puts the core. This reads layout, so it runs on resize and
- * layout changes only; scrolling just offsets the result (the hero is in
- * the page's flow, the canvas is fixed).
+ * The side stage's box: on the home page (the caller found its hero), with a
+ * mouse or trackpad, where the gutter right of the reading column is wide
+ * enough (core-stage sideStageBox: 216px, so not at 1280) and the window
+ * tall enough. Null otherwise.
+ */
+function measureSide(viewW: number, launcher: Rect): Rect | null {
+  if (!window.matchMedia(FINE_POINTER).matches) return null;
+  const column = document.querySelector(COLUMN);
+  if (!column) return null;
+  return sideStageBox({
+    viewW,
+    viewH: window.innerHeight,
+    measureRight: column.getBoundingClientRect().right,
+    launcher,
+    barH: readBarHeightPx(),
+  });
+}
+
+// The launcher capsule's width with the bare name in it, kept while a state
+// label or a visit suggestion widens it (core-stage pinnedChipWidth), so the
+// hero's keep-out, and with it the hero core's size, never follows a label.
+let idleChipWidth = Number.NaN;
+
+function measureChip(): number {
+  const chip = document.querySelector<HTMLElement>(LAUNCHER_CHIP);
+  const idle = chip?.querySelector(LAUNCHER_CHIP_TEXT)?.textContent?.trim() === LAUNCHER_NAME;
+  // offsetWidth: its laid-out width, not the collapsed transform.
+  idleChipWidth = pinnedChipWidth(idleChipWidth, chip?.offsetWidth ?? Number.NaN, idle);
+  return idleChipWidth;
+}
+
+/**
+ * Where the hero puts the core, and where the side stage is. This reads
+ * layout, so it runs on resize and layout changes only; scrolling just
+ * offsets the hero's result (the hero is in the page's flow; the canvas and
+ * the side stage are fixed).
  */
 function measureStaging(canvas: HTMLCanvasElement | null): Staging {
   // The canvas box: the core may bleed past the page gutter to its edge.
   const viewW = canvas?.clientWidth || document.documentElement.clientWidth;
   // Where the launcher rests, from the sizes copilot-window.css gives it.
   const launcher = launcherBox(viewW);
-  const none: Staging = { rest: null, travel: null, launcher };
   const hero = document.getElementById("top");
-  if (!hero) return none;
+  if (!hero) return { rest: null, travel: null, launcher, side: null };
+  // Only the home page has a hero, and only it has a side stage.
+  const none: Staging = { rest: null, travel: null, launcher, side: measureSide(viewW, launcher) };
   const scrollY = window.scrollY;
   const stage = document.querySelector<HTMLElement>(STAGE);
   const box = stage?.getBoundingClientRect();
@@ -269,18 +318,21 @@ function measureStaging(canvas: HTMLCanvasElement | null): Staging {
     viewRight: viewW,
     // A keep-out always (not only while the launcher shows), so the core
     // never changes size mid-scroll as the launcher arrives.
-    // The hex and its label capsule (offsetWidth: its laid-out width, not
-    // the collapsed transform), plus the margin.
-    keepOut: keepOutAround(
-      launcherFootprint(
-        launcher,
-        document.querySelector<HTMLElement>(LAUNCHER_CHIP)?.offsetWidth ?? Number.NaN,
-      ),
-    ),
+    // The hex and its idle label capsule, plus the margin.
+    keepOut: keepOutAround(launcherFootprint(launcher, measureChip())),
   });
   if (rest.r <= 0) return { ...none, travel: box.bottom + scrollY };
-  return { rest, travel: heroTravel(rest), launcher };
+  return { ...none, rest, travel: heroTravel(rest) };
 }
+
+const sameRect = (a: Rect | null, b: Rect | null) =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.left === b.left &&
+    a.top === b.top &&
+    a.width === b.width &&
+    a.height === b.height);
 
 /** What the tooltip says and how it sits; its position is written straight to the element. */
 type Tip = { index: number; title: string; over: boolean; flip: boolean };
@@ -289,17 +341,24 @@ const NO_STAGING: Staging = {
   rest: null,
   travel: null,
   launcher: { left: 0, top: 0, width: 0, height: 0 },
+  side: null,
 };
+
+const NO_LIFT = new Float32Array(NOTE_COUNT);
 
 /**
  * The copilot's memory, in 3D: one prism per note. Warm light marks what the
  * copilot would pull, pulled or cited; a cool edge marks the notes behind
- * the section coming up. In the hero it follows the page as it scrolls,
- * settles and fades as the hero leaves. When the laptop copilot window
- * opens it flies into the window's dock (or grows out of the launcher, when
- * the hero is not in view) and lights what the copilot reads there; closing
- * flies it back, or shrinks it into the launcher. It is a picture of state
- * the page also gives in words, so it is hidden from assistive tech.
+ * the section being read. In the hero it follows the page as it scrolls and
+ * settles as the hero leaves. Where there is no side stage it then fades
+ * out. On a laptop with a free gutter beside the reading column it flies to
+ * the side stage there instead (SideStage draws its caption) and rests: the
+ * section being read lit cool, the row on the reading line raising its
+ * cell. When the laptop copilot window opens it flies into the window's
+ * dock (or grows out of the launcher, when it is not in view) and lights
+ * what the copilot reads there; closing flies it back, or shrinks it into
+ * the launcher. It is a picture of state the page also gives in words, so
+ * it is hidden from assistive tech.
  */
 export function MemoryCore() {
   const layerRef = useRef<HTMLDivElement>(null);
@@ -307,11 +366,17 @@ export function MemoryCore() {
   const coreRef = useRef<Core | null>(null);
   const glowRef = useRef(new Float32Array(NOTE_COUNT));
   const sectionRef = useRef(new Float32Array(NOTE_COUNT));
+  const liftRef = useRef(new Float32Array(NOTE_COUNT));
   const stillRef = useRef(false);
   const motionOffRef = useRef(false);
   // The laptop window is open: the core belongs in its dock.
   const windowOpenRef = useRef(false);
   const stagingRef = useRef<Staging>(NO_STAGING);
+  // Written by the staging, read by the pointer: the core's layer is above
+  // the window (docked, or flying to or from the dock), and the side stage
+  // is where the core rests or is flying to (nothing is picked there).
+  const overRef = useRef(false);
+  const sidedRef = useRef(false);
   // Set by the effects that own them, called by the others. `frame` restages
   // now (scroll, resize, state changes); `tick` runs at the start of each of
   // the renderer's frames.
@@ -334,6 +399,14 @@ export function MemoryCore() {
   const heroInView = useSceneBus((s) => s.heroInView);
   const canDock = useSceneBus((s) => coreCanDock(s.core));
   const motionOff = useSceneBus((s) => s.paused || s.reduced);
+  // The side stage: where the core rests once the hero has let go (staging
+  // below), and the home on the reading line there (VisitProvider's one
+  // reading of it, shared with the launcher and the row's tick).
+  const inSide = useSceneBus(coreInSide);
+  const sideHidden = useSceneBus((s) => s.sideHidden);
+  const home = useVisit((v) => v.home);
+  // How it works, played (HowItWorksSteps): what the core lights while it plays.
+  const played = usePerformance();
   // The pause control lives in the hero, so pages without one hold still
   // (no drift; flights, being short and asked for, still fly unless motion is off).
   const still = motionOff || pathname !== "/";
@@ -346,19 +419,33 @@ export function MemoryCore() {
 
   // What the copilot touched. At rest the idle demo stands in for it, but
   // only beside the hero's readout: below the hero the demo would light
-  // warm notes the visitor never asked about. In the window's dock the core
-  // sits beside the caption that names what the first question would pull,
-  // so it lights that.
+  // warm notes the visitor never asked about, and so it would in the side
+  // stage (the hero's last lines can still be in view when the core gets
+  // there). In the window's dock the core sits beside the caption that
+  // names what the first question would pull, so it lights that.
+  // The How-it-works performance (HowItWorksSteps) lights its phase on top:
+  // it is the visitor's own, so it shows below the hero and in the side
+  // stage too, but never in the window's dock, which shows the copilot.
   useEffect(() => {
-    const demoShowing = pathname === "/" && heroInView;
+    const demoShowing = pathname === "/" && heroInView && !inSide;
+    const performing = !windowOpen && pathname === "/" ? (played.frame?.glow ?? null) : null;
     const glow =
       windowOpen && canDock && view.phase === "rest"
         ? glowTargets({ ...view, phase: "preview" }, IDS)
-        : coreGlow(view, IDS, DEMO[demo % DEMO.length].glow, demoShowing);
+        : coreGlow(view, IDS, DEMO[demo % DEMO.length].glow, demoShowing, performing);
     glowRef.current.set(glow);
     coreRef.current?.inputs.glow.set(glow);
     coreRef.current?.wake();
-  }, [view, demo, pathname, heroInView, windowOpen, canDock]);
+  }, [view, demo, pathname, heroInView, inSide, windowOpen, canDock, played]);
+
+  // The performance's last phase ripples out from its notes, once per frame
+  // (its seq), like an answer arriving; not with motion off, nor in the dock.
+  useEffect(() => {
+    const core = coreRef.current;
+    const ids = played.frame?.rippleIds;
+    if (!core || !ids?.length || windowOpenRef.current || motionOffRef.current) return;
+    for (const { index, amp } of answerRipples(ids, IDS)) core.ripple(index, amp);
+  }, [played]);
 
   useEffect(() => {
     stillRef.current = still;
@@ -389,36 +476,26 @@ export function MemoryCore() {
     for (const { index, amp } of answerRipples(cited, IDS)) core.ripple(index, amp);
   }, [streamingId, store]);
 
-  // The section being read lights its notes; a project page lights its own.
+  // The section being read lights its notes (cool); a project page lights
+  // its own. On the home page "being read" is the home on the shared reading
+  // line (reading-line.ts, observed once by VisitProvider): the section is
+  // the one that home lives in, and in the side stage the home's own notes
+  // also rise. There the section's light is softer, so the raised cell
+  // stands out among its section's.
   useEffect(() => {
-    const apply = (targets: ArrayLike<number>) => {
-      sectionRef.current.set(targets);
-      coreRef.current?.inputs.section.set(sectionRef.current);
-      coreRef.current?.wake();
-    };
     const project = pathname.match(/^\/projects\/([^/]+)/);
-    if (project) {
-      apply(projectTargets(decodeURIComponent(project[1])));
-      return;
-    }
-    const sections = Array.from(
-      document.querySelectorAll<HTMLElement>("main section[id]"),
-    );
-    if (sections.length === 0) {
-      apply(sectionTargets(null, ANCHORS));
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) apply(sectionTargets(entry.target.id, ANCHORS));
-        }
-      },
-      { rootMargin: "-45% 0px -50% 0px" },
-    );
-    sections.forEach((section) => observer.observe(section));
-    return () => observer.disconnect();
-  }, [pathname]);
+    const section = project
+      ? projectTargets(decodeURIComponent(project[1]))
+      : sectionTargets(home ? sectionOfAnchor(home) : null, ANCHORS);
+    const level = inSide ? SIDE_SECTION_LEVEL : 1;
+    for (let i = 0; i < NOTE_COUNT; i++) sectionRef.current[i] = section[i] * level;
+    liftRef.current.set(inSide ? readingTargets(home, ANCHORS) : NO_LIFT);
+    const core = coreRef.current;
+    if (!core) return;
+    core.inputs.section.set(sectionRef.current);
+    core.inputs.lift.set(liftRef.current);
+    core.wake();
+  }, [pathname, home, inSide]);
 
   // Staging, on every route and with or without WebGL: the launcher reads
   // the hero's exit from the bus either way. Layout is measured on resize and
@@ -428,14 +505,23 @@ export function MemoryCore() {
   // frame and flies on the renderer's clock.
   useEffect(() => {
     const flight = createFlight();
-    // The last target was the dock: a change either way is an open or a close.
-    let docked = false;
+    // Whether the last target was the dock or the side stage: a change is
+    // what starts a flight (core-stage flightCue).
+    const memory = createStageMemory();
+    // The hero has let go of the core for the side stage (with hysteresis).
+    let unlatched = false;
 
     function target(): CorePresence {
-      const { rest, travel, launcher } = stagingRef.current;
+      const { rest, travel, launcher, side } = stagingRef.current;
       const scrolled = Math.max(0, window.scrollY);
       const exit = heroExitProgress(scrolled, travel);
       publishExit(exit);
+      // Where there is a side stage the hero lets go at k >= 0.6 and takes
+      // the core back at k <= 0.4. Tracked (and published for the stage's
+      // caption) even while the visitor has the stage hidden.
+      unlatched = side !== null && sideUnlatched(unlatched, exit, stillRef.current);
+      const bus = sceneBus.get();
+      if (bus.sideLive !== unlatched) sceneBus.set({ sideLive: unlatched });
       const hero = rest ? { cx: rest.cx, cy: rest.cy - scrolled, r: rest.r } : null;
       const isOpen = windowOpenRef.current;
       const dock = isOpen ? readDock() : null;
@@ -447,13 +533,18 @@ export function MemoryCore() {
         dock: dock?.place,
         clip: dock?.clip,
         launcher,
+        side: bus.sideHidden ? null : side,
+        unlatched,
       });
     }
 
     function syncLayer(kind: CoreKind) {
+      // Docked, or flying to or from the dock: above the window. A flight
+      // between the hero and the side stage stays under the page.
+      const over = coreOverWindow(kind, memory);
+      overRef.current = over;
       const layer = layerRef.current;
       if (!layer) return;
-      const over = overWindow(kind);
       if ((layer.dataset.over === "true") === over) return;
       if (over) layer.dataset.over = "true";
       else delete layer.dataset.over;
@@ -461,20 +552,29 @@ export function MemoryCore() {
 
     function stage(dt: number, wallDt = dt) {
       const next = target();
+      sidedRef.current = next.kind === "side";
       const core = coreRef.current;
-      if (!core) return;
-      const shown = core.inputs.presence;
-      // Only opening and closing the window fly the core: into the dock from
-      // where it is drawn (the hero, or the launcher's hex when nothing is),
-      // and back to the hero or into the launcher. Everything else (scroll,
-      // resize, font load, the window tucking) is followed exactly.
-      if (isDocked(next) !== docked) {
-        docked = isDocked(next);
-        sceneBus.set({ coreDocked: docked });
-        if (!motionOffRef.current) startFlight(flight, flightFrom(shown, stagingRef.current.launcher));
+      if (!core) {
+        // Nothing to fly yet. A core made later appears in the side stage
+        // where it belongs (and, as before, flies into an open window's dock).
+        memory.sided = sidedRef.current;
+        return;
       }
+      const shown = core.inputs.presence;
+      // Two things fly the core. Opening and closing the window: into the
+      // dock from where it is drawn (the hero, the side stage, or the
+      // launcher's hex when nothing is), and back. And the hero letting go:
+      // to the side stage, and back when the hero returns (or into the
+      // launcher when the stage goes). Everything else (scroll, resize, font
+      // load, the window tucking) is followed exactly.
       // Reduced motion or paused: no flight, it is simply there.
-      if (motionOffRef.current) flight.active = false;
+      const canFly = !motionOffRef.current;
+      const wasDocked = memory.docked;
+      if (flightCue(memory, next, canFly, flight.active)) {
+        startFlight(flight, flightFrom(shown, stagingRef.current.launcher));
+      }
+      if (memory.docked !== wasDocked) sceneBus.set({ coreDocked: memory.docked });
+      if (!canFly) flight.active = false;
       stepFlight(flight, next, dt, shown, wallDt);
       syncLayer(shown.kind);
     }
@@ -484,18 +584,43 @@ export function MemoryCore() {
       stage(0);
       coreRef.current?.wake();
     }
+    // What was shown before a scroll's restage. Reused, never allocated per
+    // event: stepFlight replaces the clip object rather than editing it, so
+    // keeping the old reference keeps the old values.
+    let before: CorePresence | null = null;
+    /**
+     * A scroll restages too, but wakes the renderer only if what it draws
+     * changed: in the side stage the core holds still while the page moves,
+     * and a wake would be an rAF and a step for nothing. Measure and state
+     * changes keep frame(), which always wakes (a resize clears the canvas).
+     */
+    function onScroll() {
+      const core = coreRef.current;
+      if (!core) {
+        stage(0);
+        return;
+      }
+      before = Object.assign(before ?? ({} as CorePresence), core.inputs.presence);
+      stage(0);
+      if (!flight.active && samePresence(before, core.inputs.presence)) return;
+      core.wake();
+    }
     function measure() {
-      stagingRef.current = measureStaging(canvasRef.current);
+      const staging = measureStaging(canvasRef.current);
+      stagingRef.current = staging;
+      // For the stage's caption and the row's tick (SideStage); the same
+      // object until the box really changes, so nothing re-renders for it.
+      if (!sameRect(sceneBus.get().sideStage, staging.side)) sceneBus.set({ sideStage: staging.side });
       frame();
     }
     // In the renderer's frame: no wake here, the renderer decides from the result.
     function tick(dt: number, wallDt: number) {
-      if (flight.active || docked || windowOpenRef.current) stage(dt, wallDt);
-      return flight.active || docked || windowOpenRef.current;
+      if (flight.active || memory.docked || windowOpenRef.current) stage(dt, wallDt);
+      return flight.active || memory.docked || windowOpenRef.current;
     }
     stagingFns.current = { measure, frame, tick };
 
-    window.addEventListener("scroll", frame, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", measure);
     // Anything that grows or shrinks the page can move the hero in it.
     const pageObserver = new ResizeObserver(measure);
@@ -508,13 +633,24 @@ export function MemoryCore() {
     measure();
     return () => {
       live = false;
-      window.removeEventListener("scroll", frame);
+      window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", measure);
       pageObserver.disconnect();
       stagingFns.current = { measure: () => {}, frame: () => {}, tick: () => false };
-      if (sceneBus.get().coreDocked) sceneBus.set({ coreDocked: false });
+      const bus = sceneBus.get();
+      if (bus.coreDocked || bus.sideLive || bus.sideStage) {
+        sceneBus.set({ coreDocked: false, sideLive: false, sideStage: null });
+      }
+      overRef.current = false;
+      sidedRef.current = false;
     };
   }, []);
+
+  // Hiding or showing the side stage restages at once: the core shrinks
+  // into the launcher, or grows back out of it.
+  useEffect(() => {
+    stagingFns.current.frame();
+  }, [sideHidden]);
 
   // Boot the renderer once the page is idle, and only on a page with a
   // hero stage; the page never waits for it. Opening the laptop window boots
@@ -608,6 +744,7 @@ export function MemoryCore() {
           core.setColors(readColors());
           core.inputs.glow.set(glowRef.current);
           core.inputs.section.set(sectionRef.current);
+          core.inputs.lift.set(liftRef.current);
           core.inputs.still = stillRef.current;
           stagingFns.current.measure();
           // Plan the pixel ratio for the stage just measured.
@@ -792,7 +929,7 @@ export function MemoryCore() {
       }
       placeTip(x, y);
       // Over the window when the core is docked there.
-      const over = core ? overWindow(core.inputs.presence.kind) : false;
+      const over = overRef.current;
       const flip = x > window.innerWidth - TIP_FLIP_PX;
       setTip((prev) =>
         prev && prev.index === index && prev.over === over && prev.flip === flip
@@ -807,7 +944,9 @@ export function MemoryCore() {
         setHover(-1);
         return;
       }
-      let index = inCoreSpace(target) ? core.pick(x, y) : -1;
+      // Not in the side stage: its cells follow the reading line, and take
+      // no hover or click (the hero's own box can still be under it there).
+      let index = inCoreSpace(target) && !sidedRef.current ? core.pick(x, y) : -1;
       if (dismissed >= 0 && index !== dismissed) dismissed = -1;
       if (index === dismissed) index = -1;
       setHover(index, x, y);
@@ -848,8 +987,9 @@ export function MemoryCore() {
       const core = coreRef.current;
       const start = down;
       down = null;
-      // Only a plain single click that started and ended where the core is.
-      if (!core || !start?.inSpace || event.detail !== 1) return;
+      // Only a plain single click that started and ended where the core is
+      // (and never in the side stage: nothing there is asked by a click).
+      if (!core || sidedRef.current || !start?.inSpace || event.detail !== 1) return;
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       if (!inCoreSpace(event.target)) return;
       if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP_PX) return;

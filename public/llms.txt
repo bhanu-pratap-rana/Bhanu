@@ -1,6 +1,6 @@
-# Bhanu Pratap Rana — Applied AI Engineer
+# Bhanu Pratap Rana — Applied AI engineer
 
-> Portfolio of Bhanu Pratap Rana (भानु प्रताप राणा), an Applied AI Engineer in Agra, India, working on generative AI, RAG, AI agents, computer vision and FastAPI backends, with a focus on Hindi and other Indian languages. The site includes a copilot that answers questions about his work from a small set of notes using keyword and tag retrieval, with numbered citations.
+> Portfolio of Bhanu Pratap Rana (भानु प्रताप राणा), an applied AI engineer in Agra, India. Official designation: Technical Assistant / Computer Assistant, Kendriya Hindi Sansthan, Agra. He works on generative AI, RAG, AI agents, computer vision and FastAPI backends, with a focus on Hindi and other Indian languages. The site includes a copilot that answers questions about his work from a small set of notes using keyword and tag retrieval, with numbered citations.
 
 ## Current roles
 

@@ -49,6 +49,15 @@ describe("displayNoteBody", () => {
     }
   });
 
+  it("drops the Voice AI note's 'does not document support for other languages' sentence from the page", () => {
+    const body = knowledgeBase.find((item) => item.id === "voice-ai-assistant")!.body;
+    expect(body).toContain("This project does not document support for languages other than English");
+    const { text, trimmed } = displayNoteBody(body);
+    expect(trimmed).toBe(true);
+    expect(text).not.toMatch(/other than English/);
+    expect(text).toMatch(/full function needs the backend running locally\.$/);
+  });
+
   it("leaves the copilot's notes whole (display only)", () => {
     const before = knowledgeBase.map((item) => item.body);
     for (const item of knowledgeBase) displayNoteBody(item.body);

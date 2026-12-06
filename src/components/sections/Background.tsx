@@ -17,17 +17,19 @@ export function Background() {
         Background
       </h2>
 
-      <h3 className="font-semibold">Education</h3>
+      {/* Group labels are sub-heads (small, upper case, hairline above), so
+          they never read like the item names under them. */}
+      <h3 className="subhead">Education</h3>
       <ul className="mt-2">
         {education.map((entry) => (
           <li
             key={entry.degree}
             className="border-t border-hairline py-3 first:border-t-0 md:grid md:grid-cols-[15rem_minmax(0,46rem)] md:gap-8"
           >
-            <p className="text-[15px] text-muted">{entry.period}</p>
+            <p className="text-meta text-muted">{entry.period}</p>
             <p>
-              {entry.degree}
-              <span className="block text-[16px] text-muted">
+              <span className="text-item font-semibold">{entry.degree}</span>
+              <span className="block text-meta text-muted">
                 {entry.org}
                 {entry.showScore ? `, ${entry.score}` : ""}
               </span>
@@ -38,12 +40,12 @@ export function Background() {
 
       <div className="mt-8 grid gap-8 md:grid-cols-2">
         <div>
-          <h3 className="font-semibold">Certifications</h3>
-          <ul className="mt-2 space-y-2 text-[16px] leading-[1.45]">
+          <h3 className="subhead">Certifications</h3>
+          <ul className="mt-3 space-y-3 leading-[1.45]">
             {certifications.map((item) => (
               <li key={item.name}>
-                {item.name}
-                <span className="block text-muted">
+                <span className="text-item font-semibold">{item.name}</span>
+                <span className="block text-meta text-muted">
                   {item.issuer}, {item.year}
                 </span>
               </li>
@@ -52,12 +54,12 @@ export function Background() {
         </div>
         {/* The Best Paper Award is under Publications, with its paper. */}
         <div>
-          <h3 className="font-semibold">Recognition</h3>
-          <ul className="mt-2 space-y-2 text-[16px] leading-[1.45]">
+          <h3 className="subhead">Recognition</h3>
+          <ul className="mt-3 space-y-3 leading-[1.45]">
             {achievements.map((item) => (
               <li key={item.title}>
-                {item.title}
-                <span className="block text-muted">
+                <span className="text-item font-semibold">{item.title}</span>
+                <span className="block text-meta text-muted">
                   {item.by}
                   {item.year ? `, ${item.year}` : ""}
                 </span>
@@ -67,12 +69,12 @@ export function Background() {
         </div>
       </div>
 
-      <h3 className="mt-8 font-semibold">Volunteering</h3>
-      <p className="mt-2">
+      <h3 className="subhead mt-8">Volunteering</h3>
+      <p className="mt-3">
         {volunteer.title}, {volunteer.org}
-        <span className="block text-[16px] text-muted">{volunteer.period}</span>
+        <span className="block text-meta text-muted">{volunteer.period}</span>
       </p>
-      <p className="mt-1 text-[16px] text-muted">{volunteer.summary}</p>
+      <p className="mt-1 text-list text-muted">{volunteer.summary}</p>
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GLYPH_CELLS, glyphFromGlow, glyphLayout, hexPoints } from "./hex-glyph";
+import { GLYPH_CELLS, glyphFromGlow, glyphLayout, glyphWithVisit, hexPoints } from "./hex-glyph";
 
 describe("hexPoints", () => {
   it("draws a flat-top hexagon: six corners, two on the horizontal axis", () => {
@@ -51,5 +51,28 @@ describe("glyphFromGlow", () => {
 
   it("clamps junk values", () => {
     expect(glyphFromGlow([Number.NaN, 2, -1])).toEqual([0, 1, 0, 0, 0, 0, 0]);
+  });
+});
+
+describe("glyphWithVisit", () => {
+  const ring = [0.7, 0.2, 0, 1, 0, 0.5, 0];
+
+  it("leaves the glyph as it is when there is no visit cell (the hero's button)", () => {
+    expect(glyphWithVisit(ring, undefined)).toEqual(ring);
+  });
+
+  it("makes the centre the visit cell: lit only while a suggestion is live", () => {
+    expect(glyphWithVisit(ring, true)).toEqual([1, 0.2, 0, 1, 0, 0.5, 0]);
+    expect(glyphWithVisit(ring, false)).toEqual([0, 0.2, 0, 1, 0, 0.5, 0]);
+  });
+
+  it("the six ring cells keep mirroring the core, unchanged", () => {
+    expect(glyphWithVisit(ring, true).slice(1)).toEqual(ring.slice(1));
+  });
+
+  it("always returns seven cells and never mutates its input", () => {
+    const short = [0.4];
+    expect(glyphWithVisit(short, false)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(short).toEqual([0.4]);
   });
 });

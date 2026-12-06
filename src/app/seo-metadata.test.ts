@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Metadata } from "next";
 import { describe, expect, it, vi } from "vitest";
 
@@ -8,9 +10,11 @@ vi.mock("next/font/google", () => {
   return { Eczar: font, Schibsted_Grotesk: font, Hind: font };
 });
 
-import { projects } from "@/lib/knowledge";
+import { identity, projects } from "@/lib/knowledge";
+import { buildPersonJsonLd } from "@/lib/person-jsonld";
 import { baseOpenGraph, siteName, workAnchorHref } from "@/lib/site";
 import { metadata as layoutMetadata } from "./layout";
+import { alt as ogAlt } from "./opengraph-image";
 import { metadata as homeMetadata } from "./page";
 import { generateMetadata as projectMetadata } from "./projects/[slug]/page";
 import robots from "./robots";
@@ -30,6 +34,56 @@ describe("shared Open Graph fields", () => {
 
   it("the root layout spreads baseOpenGraph into its openGraph", () => {
     expect(layoutMetadata.openGraph).toMatchObject(baseOpenGraph);
+  });
+});
+
+describe("identity pair: what he works as, then the official designation", () => {
+  const description = String(layoutMetadata.description);
+
+  it("leads the meta description, the link card and Twitter with the pair, in order", () => {
+    expect(description.startsWith(`${identity.positioning}. ${identity.position}.`)).toBe(true);
+    expect(layoutMetadata.openGraph?.description).toBe(description);
+    expect(layoutMetadata.twitter?.description).toBe(description);
+  });
+
+  it("fits a search result snippet (160 characters or fewer), proof and call to action included", () => {
+    expect(description.length).toBeLessThanOrEqual(160);
+    expect(description).toMatch(/570\+/);
+  });
+
+  it("says the copilot is the site's, not 'his', in the description", () => {
+    expect(description).toMatch(/Ask the site's copilot\.$/);
+    expect(description).not.toMatch(/his copilot/i);
+  });
+
+  it("puts both parts in the link card's alt text, in order", () => {
+    const first = ogAlt.indexOf(identity.positioning);
+    const second = ogAlt.indexOf(identity.position);
+    expect(first).toBeGreaterThan(-1);
+    expect(second).toBeGreaterThan(first);
+  });
+
+  it("keeps the official designation as the JSON-LD jobTitle and the engineer title as the occupation", () => {
+    const person = buildPersonJsonLd("https://example.test", "https://example.test/p.jpg");
+    expect(person.jobTitle).toBe("Technical Assistant / Computer Assistant");
+    expect(person.hasOccupation.name).toBe("Applied AI Engineer");
+    expect(person.description).toMatch(/applied AI engineer/i);
+    expect(person.description).toContain(identity.designation);
+    expect(person.worksFor.map((org) => org.name).join(" ")).toContain("Kendriya Hindi Sansthan");
+  });
+});
+
+describe("llms.txt", () => {
+  const text = readFileSync(join(process.cwd(), "public/llms.txt"), "utf8");
+
+  it("opens with the title line, then the pair in order, then the current roles", () => {
+    expect(text.startsWith("# Bhanu Pratap Rana — Applied AI engineer")).toBe(true);
+    const first = text.indexOf("applied AI engineer");
+    const second = text.indexOf(identity.position);
+    const roles = text.indexOf("## Current roles");
+    expect(first).toBeGreaterThan(-1);
+    expect(second).toBeGreaterThan(first);
+    expect(roles).toBeGreaterThan(second);
   });
 });
 

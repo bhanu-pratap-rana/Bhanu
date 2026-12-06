@@ -4,6 +4,8 @@ import { PerspectiveCamera, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { ANSWER_RIPPLE_AMP } from "./core-physics";
 import { axialToWorld, hexSpiral } from "./honeycomb";
+import { knowledgeBase } from "./knowledge";
+import { homeIds } from "./visit";
 import {
   ANSWER_AMP,
   CLUSTER_EXTENT,
@@ -32,7 +34,10 @@ import {
   answerRipples,
   baseHeight,
   corePixelRatio,
+  coreOverWindow,
   createFlight,
+  createStageMemory,
+  flightCue,
   dockClip,
   intersectRect,
   dockPlacement,
@@ -51,17 +56,42 @@ import {
   heroTravel,
   isDocked,
   keepOutAround,
+  KEEP_OUT_MARGIN_PX,
+  LAUNCHER_CHIP_MAX_PX,
   launcherPresence,
   launcherFootprint,
   launcherRestBox,
   mapRect,
   nonePresence,
+  pinnedChipWidth,
+  readingHome,
+  readingTargets,
   resolveCoreStage,
   scissorBox,
+  SIDE_CAPTION_PX,
+  SIDE_EL,
+  SIDE_EXTENT,
+  SIDE_GUTTER_MIN_PX,
+  SIDE_MARGIN_PX,
+  SIDE_R_MAX_PX,
+  SIDE_R_MIN_PX,
+  SIDE_R_PER_VIEW_H,
+  SIDE_RELATCH,
+  SIDE_SECTION_LEVEL,
+  SIDE_SHAFT_ROOM,
+  SIDE_TOP_GAP_PX,
+  SIDE_UNLATCH,
+  STILL_STEP,
+  sideClip,
+  sidePlacement,
+  sideRadius,
+  sideStageBox,
+  sideUnlatched,
   startFlight,
   stepFlight,
   windowLayoutBox,
   windowVisibleRect,
+  samePresence,
 } from "./core-stage";
 
 // The hero as hero.css lays it out at a laptop viewport: the stage is the
@@ -1368,5 +1398,817 @@ describe("hero.css: the starter's 'Ask:' roll never shows two legible questions"
   it("the outgoing line is hidden unless its animation runs, and both are clipped to the starter", () => {
     expect(rule('.hero-live-text[data-roll="out"]')).toMatch(/visibility:\s*hidden/);
     expect(rule(".hero-live-roll")).toMatch(/overflow:\s*hidden/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Side stage: on a laptop with a free gutter right of the reading column the
+// core does not fade out with the hero; it flies to a small fixed stage in
+// that gutter and rests there, lit by what is being read.
+
+// The reading column's right edge as globals.css lays `.measure` out on
+// laptops: the page gutter, the frame inset, then 64rem at most.
+function columnRight(vw: number): number {
+  const container = vw - 2 * PAGE_GUTTER_PX;
+  const inset = heroInset(container);
+  return PAGE_GUTTER_PX + inset + Math.min(1024, container - inset);
+}
+
+const BAR_PX = 52; // --bar-h on laptops (globals.css)
+
+function sideAt(vw: number, vh: number) {
+  return sideStageBox({
+    viewW: vw,
+    viewH: vh,
+    measureRight: columnRight(vw),
+    launcher: launcherBox(vw, vh),
+    barH: BAR_PX,
+  });
+}
+
+describe("sideRadius: R = clamp(80, (gutter - 56) / 2, 150), from a 216px gutter", () => {
+  it("has no side stage in a gutter under 216px", () => {
+    expect(SIDE_GUTTER_MIN_PX).toBe(216);
+    expect(sideRadius(215.9)).toBe(0);
+    expect(sideRadius(0)).toBe(0);
+    expect(sideRadius(-40)).toBe(0);
+    expect(sideRadius(Number.NaN)).toBe(0);
+  });
+
+  it("starts at exactly 80px, grows with the gutter and stops at 150px", () => {
+    expect(sideRadius(216)).toBe(SIDE_R_MIN_PX);
+    expect(sideRadius(236)).toBe(90);
+    // A 1440 laptop's gutter is about 299px: a 243px box, not a 208px icon.
+    expect(sideRadius(299)).toBe(121.5);
+    expect(sideRadius(355.9)).toBeLessThan(SIDE_R_MAX_PX);
+    expect(sideRadius(356)).toBe(SIDE_R_MAX_PX);
+    expect(sideRadius(2000)).toBe(SIDE_R_MAX_PX);
+    expect(SIDE_R_MIN_PX).toBe(80);
+    expect(SIDE_R_MAX_PX).toBe(150);
+    // 28px clear on each side of the 2R box at the smallest gutter.
+    expect(2 * sideRadius(216) + 2 * SIDE_MARGIN_PX).toBe(216);
+  });
+});
+
+describe("sideStageBox: where the side stage sits", () => {
+  it("a 1280-wide laptop has no side stage (the launcher carries the visit alone)", () => {
+    expect(1280 - columnRight(1280)).toBeLessThan(SIDE_GUTTER_MIN_PX);
+    expect(sideAt(1280, 632)).toBeNull();
+    expect(sideAt(1280, 720)).toBeNull();
+    expect(sideAt(1024, 700)).toBeNull();
+  });
+
+  it.each([
+    [1366, 657, 101.65],
+    [1440, 789, 120.8],
+    [1440, 900, 120.8],
+    [1536, 730, 142.4],
+    [1920, 969, 150],
+    [1920, 1080, 150],
+    [2560, 1300, 150],
+  ])("%ix%i: a %fpx radius, anchored 28px right of the column", (vw, vh, radius) => {
+    const box = sideAt(vw, vh);
+    expect(box).not.toBeNull();
+    if (!box) return;
+    expect(box.width / 2).toBeCloseTo(radius, 1);
+    expect(box.left).toBeCloseTo(columnRight(vw) + SIDE_MARGIN_PX, 9);
+    // Centre x = measureRight + 28 + R, and 28px or more spare on the right.
+    expect(box.left + box.width / 2).toBeCloseTo(columnRight(vw) + 28 + box.width / 2, 9);
+    expect(vw - (box.left + box.width)).toBeGreaterThanOrEqual(SIDE_MARGIN_PX - 1e-9);
+  });
+
+  it("is centred between the compact bar and the launcher's keep-out", () => {
+    const vw = 1440;
+    const vh = 789;
+    const box = sideAt(vw, vh);
+    expect(box).not.toBeNull();
+    if (!box) return;
+    const keepTop = launcherBox(vw, vh).top - KEEP_OUT_MARGIN_PX;
+    expect(box.top + box.height / 2).toBeCloseTo((BAR_PX + keepTop) / 2, 9);
+  });
+
+  it("always leaves room for its caption above the launcher's keep-out, and clears the bar", () => {
+    for (const vw of [1320, 1366, 1440, 1680, 1920]) {
+      for (let vh = 480; vh <= 1300; vh += 20) {
+        const box = sideAt(vw, vh);
+        if (!box) continue;
+        const keepTop = launcherBox(vw, vh).top - KEEP_OUT_MARGIN_PX;
+        expect(box.top).toBeGreaterThanOrEqual(BAR_PX + SIDE_TOP_GAP_PX - 1e-9);
+        expect(box.top + box.height + SIDE_CAPTION_PX).toBeLessThanOrEqual(keepTop + 1e-9);
+        expect(box.width / 2).toBeGreaterThanOrEqual(SIDE_R_MIN_PX - 1e-9);
+        expect(box.width / 2).toBeLessThanOrEqual(SIDE_R_MAX_PX + 1e-9);
+      }
+    }
+  });
+
+  it("a short window moves it up, then shrinks it, and below 80px drops it", () => {
+    const tall = sideAt(1440, 789);
+    const short = sideAt(1440, 600);
+    const shorter = sideAt(1440, 500);
+    expect(tall && short && shorter).toBeTruthy();
+    if (!tall || !short || !shorter) return;
+    // 600: still full size, but pushed up from the centre so the caption fits.
+    expect(short.width).toBeCloseTo(tall.width, 9);
+    const keepTop = launcherBox(1440, 600).top - KEEP_OUT_MARGIN_PX;
+    expect(short.top + short.height / 2).toBeLessThan((BAR_PX + keepTop) / 2);
+    // 500: smaller, still anchored to the column.
+    expect(shorter.width).toBeLessThan(tall.width);
+    expect(shorter.left).toBeCloseTo(tall.left, 9);
+    expect(sideAt(1440, 430)).toBeNull();
+  });
+
+  // SIDE_EXTENT holds only while r stays within 0.18 of the viewport's height
+  // (perspective widens the near side beyond that). The 104px ceiling used to
+  // keep it there by accident; with a 150px ceiling a short wide window
+  // (1920x601: r/viewH 0.22) would let the core spill out of its box.
+  it("never draws the core larger than 0.18 of the viewport's height", () => {
+    expect(SIDE_R_PER_VIEW_H).toBe(0.18);
+    for (const vw of [1330, 1366, 1440, 1536, 1680, 1920, 2560]) {
+      for (let vh = 400; vh <= 1400; vh += 7) {
+        const box = sideAt(vw, vh);
+        if (!box) continue;
+        expect(sidePlacement(box).r / vh).toBeLessThanOrEqual(SIDE_R_PER_VIEW_H + 1e-9);
+      }
+    }
+  });
+
+  it("a short wide window shrinks it to that limit before the caption's room does", () => {
+    // 1920x700: the gutter allows 150 and the room about 198, the height 143.6.
+    const box = sideAt(1920, 700);
+    expect(box).not.toBeNull();
+    if (!box) return;
+    expect(box.width / 2).toBeCloseTo(SIDE_R_PER_VIEW_H * SIDE_EXTENT.side * 700, 9);
+    expect(box.left).toBeCloseTo(columnRight(1920) + SIDE_MARGIN_PX, 9);
+    // Where the 104px ceiling held, nothing changes: 1366 and 1440x500 as before.
+    expect(sideAt(1366, 657)!.width / 2).toBeCloseTo(101.65, 2);
+    expect(sideAt(1440, 500)!.width / 2).toBeCloseTo(100.24, 2);
+  });
+
+  it("is null for broken input", () => {
+    const launcher = launcherBox(1440, 789);
+    const ok = { viewW: 1440, viewH: 789, measureRight: 1142, launcher, barH: 52 };
+    expect(sideStageBox(ok)).not.toBeNull();
+    expect(sideStageBox({ ...ok, viewW: Number.NaN })).toBeNull();
+    expect(sideStageBox({ ...ok, measureRight: Number.NaN })).toBeNull();
+    expect(sideStageBox({ ...ok, viewH: 0 })).toBeNull();
+    expect(sideStageBox({ ...ok, launcher: { ...launcher, top: Number.NaN } })).toBeNull();
+    // A bar that cannot be read counts as none.
+    expect(sideStageBox({ ...ok, barH: Number.NaN })).not.toBeNull();
+  });
+});
+
+// Every point the side stage must hold: each prism's corners at the floor and
+// at its tallest (a cited note, lifted by the section, the reading line, its
+// breathing and a ripple), and the floor's visible ring. No orb there.
+function sidePoints(): Vector3[] {
+  const points: Vector3[] = [];
+  hexSpiral(26).forEach((cell, index) => {
+    const { x, z } = axialToWorld(cell, 1);
+    const top = baseHeight(index, ringOfCell(cell)) + MAX_RISE;
+    for (let k = 0; k < 6; k++) {
+      const th = Math.PI / 2 + (k * Math.PI) / 3;
+      for (const y of [0, top]) {
+        points.push(new Vector3(x + PRISM_R * Math.sin(th), y, z + PRISM_R * Math.cos(th)));
+      }
+    }
+  });
+  for (let i = 0; i < 180; i++) {
+    const a = (i / 180) * Math.PI * 2;
+    points.push(new Vector3(FLOOR_RING * Math.cos(a), 0, FLOOR_RING * Math.sin(a)));
+  }
+  return points;
+}
+
+describe("sidePlacement: the core fits its side stage, seen through the real camera", { timeout: 30_000 }, () => {
+  const points = sidePoints();
+
+  // The core is largest against the viewport (perspective strongest) along
+  // the 0.18 height limit: each width's shortest full-size window (1440x589,
+  // 1536x730, 1920x731) and every shorter one down to where the caption's
+  // room takes over (1440x508). 1330x460 is about the shortest for the
+  // smallest; 1920x601 and 2560x700 are short wide windows held by the limit.
+  it.each([
+    [1330, 700],
+    [1330, 460],
+    [1366, 657],
+    [1440, 789],
+    [1440, 589],
+    [1440, 560],
+    [1440, 508],
+    [1440, 500],
+    [1536, 730],
+    [1920, 1080],
+    [1920, 731],
+    [1920, 700],
+    [1920, 601],
+    [2560, 1300],
+    [2560, 700],
+  ])("%ix%i: prisms at their tallest and the floor ring stay inside the box from every side", (vw, vh) => {
+    const box = sideAt(vw, vh);
+    expect(box).not.toBeNull();
+    if (!box) return;
+    const p = sidePlacement(box);
+    expect(p.r).toBeGreaterThan(60);
+    // The drift stops wherever it was when the hero let go: every azimuth.
+    // No pointer lean in the side stage (the renderer eases it to zero).
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let az = 0; az < Math.PI * 2; az += 0.05) {
+      const cam = dockCamera(p, vw, vh, az, SIDE_EL);
+      for (const point of points) {
+        const [x, y] = toScreen(cam, point, vw, vh);
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+      }
+    }
+    expect(minX).toBeGreaterThanOrEqual(box.left);
+    expect(maxX).toBeLessThanOrEqual(box.left + box.width);
+    expect(minY).toBeGreaterThanOrEqual(box.top);
+    expect(maxY).toBeLessThanOrEqual(box.top + box.height);
+    // Tight, not wasteful: the drawn core comes within 8% of r of each edge it is fitted to.
+    expect(minX - box.left).toBeLessThan(0.08 * p.r);
+    expect(box.top + box.height - maxY).toBeLessThan(0.08 * p.r);
+  });
+
+  it("fills the box's width and is centred across it", () => {
+    const box: Rect = { left: 1170, top: 250, width: 208, height: 215 };
+    const p = sidePlacement(box);
+    expect(p.cx).toBeCloseTo(1274, 9);
+    expect(p.r * SIDE_EXTENT.side * 2).toBeCloseTo(208, 6);
+    // A taller box does not grow it; a shorter one shrinks it.
+    expect(sidePlacement({ ...box, height: 400 }).r).toBeCloseTo(p.r, 9);
+    expect(sidePlacement({ ...box, height: 120 }).r).toBeLessThan(p.r);
+    // sideStageBox makes the box exactly as tall as the core's reach at its width.
+    const fitted = sideAt(1440, 789);
+    if (!fitted) throw new Error("no side stage at 1440x789");
+    const q = sidePlacement(fitted);
+    expect(q.r * (SIDE_EXTENT.up + SIDE_EXTENT.down)).toBeCloseTo(fitted.height, 6);
+    expect(q.cy - SIDE_EXTENT.up * q.r).toBeCloseTo(fitted.top, 6);
+  });
+
+  it("gives r = 0 for a box with no room", () => {
+    expect(sidePlacement({ left: 0, top: 0, width: 0, height: 200 }).r).toBe(0);
+    expect(sidePlacement({ left: 0, top: 0, width: Number.NaN, height: 100 }).r).toBe(0);
+  });
+
+  it("is seen from above (55 degrees), so a cell's top face stays 20px or more tall at full size", () => {
+    expect(SIDE_EL).toBeCloseTo((55 * Math.PI) / 180, 2);
+    expect(SIDE_EL).toBeGreaterThan(HERO_EL);
+    const box = sideAt(1440, 789);
+    if (!box) throw new Error("no side stage at 1440x789");
+    const p = sidePlacement(box);
+    // The flat-topped hexagon's shortest way across (two apothems), seen at SIDE_EL.
+    const across = 2 * PRISM_R * Math.cos(Math.PI / 6);
+    expect(across * Math.sin(SIDE_EL) * (p.r / CORE_RADIUS)).toBeGreaterThanOrEqual(20);
+  });
+});
+
+describe("sideUnlatched: the hero lets go at k >= 0.6 and takes the core back at k <= 0.4", () => {
+  it("unlatches at 0.6 and not before", () => {
+    expect(SIDE_UNLATCH).toBe(0.6);
+    expect(SIDE_RELATCH).toBe(0.4);
+    expect(sideUnlatched(false, 0, false)).toBe(false);
+    expect(sideUnlatched(false, 0.59, false)).toBe(false);
+    expect(sideUnlatched(false, 0.6, false)).toBe(true);
+    expect(sideUnlatched(false, 1, false)).toBe(true);
+  });
+
+  it("relatches at 0.4 and not before", () => {
+    expect(sideUnlatched(true, 1, false)).toBe(true);
+    expect(sideUnlatched(true, 0.41, false)).toBe(true);
+    expect(sideUnlatched(true, 0.4, false)).toBe(false);
+    expect(sideUnlatched(true, 0, false)).toBe(false);
+  });
+
+  it("resting anywhere between the two never flips it: no flicker at the hero's edge", () => {
+    for (let k = 0.41; k < 0.6; k += 0.01) {
+      expect(sideUnlatched(false, k, false)).toBe(false);
+      expect(sideUnlatched(true, k, false)).toBe(true);
+    }
+    // A scroll down and back up changes hands exactly twice.
+    let state = false;
+    let flips = 0;
+    const path = [...Array(101).keys()].map((i) => i / 100);
+    for (const k of [...path, ...path.slice().reverse()]) {
+      const next = sideUnlatched(state, k, false);
+      if (next !== state) flips++;
+      state = next;
+    }
+    expect(flips).toBe(2);
+  });
+
+  it("still (reduced motion, paused): one step at k = 0.5, where the hero steps away", () => {
+    expect(sideUnlatched(false, STILL_STEP - 0.01, true)).toBe(false);
+    expect(sideUnlatched(true, STILL_STEP - 0.01, true)).toBe(false);
+    expect(sideUnlatched(false, STILL_STEP, true)).toBe(true);
+    expect(sideUnlatched(true, STILL_STEP, true)).toBe(true);
+  });
+
+  it("is safe with broken input (reads as the hero in place)", () => {
+    expect(sideUnlatched(true, Number.NaN, false)).toBe(false);
+    expect(sideUnlatched(false, Number.POSITIVE_INFINITY, false)).toBe(false);
+    expect(sideUnlatched(false, 7, false)).toBe(true);
+  });
+});
+
+describe("resolveCoreStage: side stage", () => {
+  const side: Rect = { left: 1170, top: 253, width: 208, height: 214.5 };
+  const dock: Rect = { left: 997, top: 160, width: 235, height: 200 };
+  const launcher: Rect = { left: 1344, top: 693, width: 72, height: 72 };
+  const KS = [0, 0.05, 0.1, 0.3, 0.4, 0.5, 0.59, 0.6, 0.61, 0.8, 0.99, 1];
+
+  it("no side stage: today's output, byte for byte (hero, dock and none alike)", () => {
+    for (const k of KS) {
+      for (const still of [false, true]) {
+        for (const hero of [HERO, null]) {
+          for (const open of [false, true]) {
+            for (const withLauncher of [false, true]) {
+              const base = {
+                hero,
+                exit: k,
+                still,
+                open,
+                dock: open ? dock : null,
+                launcher: withLauncher ? launcher : null,
+              };
+              const today = JSON.stringify(resolveCoreStage(base));
+              expect(JSON.stringify(resolveCoreStage({ ...base, side: null }))).toBe(today);
+              expect(JSON.stringify(resolveCoreStage({ ...base, side: null, unlatched: true }))).toBe(today);
+              expect(JSON.stringify(resolveCoreStage({ ...base, side: undefined, unlatched: true }))).toBe(today);
+              // A side stage the hero has not let go for changes nothing either.
+              expect(JSON.stringify(resolveCoreStage({ ...base, side, unlatched: false }))).toBe(today);
+              expect(JSON.stringify(resolveCoreStage({ ...base, side }))).toBe(today);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("unlatched: the side stage takes the core, placed by sidePlacement and clipped to its box", () => {
+    const p = resolveCoreStage({ hero: HERO, exit: 0.7, still: false, side, unlatched: true, launcher });
+    const placed = sidePlacement(side);
+    expect(p).toEqual({
+      kind: "side",
+      cx: placed.cx,
+      cy: placed.cy,
+      r: placed.r,
+      el: SIDE_EL,
+      opacity: 1,
+      dim: 1,
+      glow: 1,
+      settle: 0,
+      orb: 0,
+      threads: 0,
+      dust: 0,
+      ambient: false,
+      clip: sideClip(side),
+    });
+    // A fresh rect: the renderer's presence is written in place.
+    expect(p.clip).not.toBe(side);
+  });
+
+  it("draws inside its box, plus room above it for a cited note's light shaft", () => {
+    const clip = sideClip(side);
+    const r = sidePlacement(side).r;
+    expect(clip.left).toBe(side.left);
+    expect(clip.width).toBe(side.width);
+    // Never below the box (its caption is there) nor wider (the column, the viewport's edge).
+    expect(clip.top + clip.height).toBeCloseTo(side.top + side.height, 9);
+    expect(side.top - clip.top).toBeCloseTo(SIDE_SHAFT_ROOM * r, 9);
+    // The renderer's own bound: a shaft's top over the furthest cell (its
+    // cone is 6.2 units out at y = 7.6, seen at SIDE_EL about the target at y = 1.4).
+    const shaftTop = ((7.6 - 1.4) * Math.cos(SIDE_EL) + 6.2 * Math.sin(SIDE_EL)) / CORE_RADIUS;
+    expect(SIDE_EXTENT.up + SIDE_SHAFT_ROOM).toBeGreaterThanOrEqual(shaftTop);
+    expect(SIDE_EXTENT.up + SIDE_SHAFT_ROOM).toBeLessThan(shaftTop + 0.1);
+  });
+
+  it("is the same wherever the page is scrolled and whatever the hero is doing", () => {
+    const at1 = resolveCoreStage({ hero: HERO, exit: 1, still: false, side, unlatched: true });
+    for (const k of [0.41, 0.6, 0.8, 1]) {
+      const hero = { ...HERO, cy: HERO.cy - 900 * k };
+      expect(resolveCoreStage({ hero, exit: k, still: false, side, unlatched: true })).toEqual(at1);
+    }
+    expect(resolveCoreStage({ hero: null, exit: 1, still: false, side, unlatched: true })).toEqual(at1);
+  });
+
+  it("never has ambient motion, the orb, the threads or the dust: the loop can sleep", () => {
+    for (const still of [false, true]) {
+      const p = resolveCoreStage({ hero: HERO, exit: 1, still, side, unlatched: true });
+      expect(p.kind).toBe("side");
+      expect(p.ambient).toBe(false);
+      expect(p.orb + p.threads + p.dust).toBe(0);
+    }
+  });
+
+  it("an open copilot window still takes the core into its dock", () => {
+    const p = resolveCoreStage({ hero: HERO, exit: 1, still: false, open: true, dock, side, unlatched: true });
+    expect(p.kind).toBe("dock");
+    expect(isDocked(p)).toBe(true);
+    // A window whose dock has no room leaves it in the side stage.
+    const tiny: Rect = { left: 0, top: 0, width: 10, height: 10 };
+    expect(resolveCoreStage({ hero: HERO, exit: 1, still: false, open: true, dock: tiny, side, unlatched: true }).kind).toBe("side");
+  });
+
+  it("is not the dock (no dock flight starts for it), and a box with no room falls back to today's staging", () => {
+    expect(isDocked(resolveCoreStage({ hero: HERO, exit: 1, still: false, side, unlatched: true }))).toBe(false);
+    const flat: Rect = { ...side, width: 0 };
+    expect(resolveCoreStage({ hero: HERO, exit: 1, still: false, side: flat, unlatched: true, launcher })).toEqual(
+      resolveCoreStage({ hero: HERO, exit: 1, still: false, launcher }),
+    );
+    expect(resolveCoreStage({ hero: HERO, exit: 0.2, still: false, side: flat, unlatched: true }).kind).toBe("hero");
+  });
+
+  it("with the latch, a scroll down and up goes hero, side, hero and never 'none' in between", () => {
+    let unlatched = false;
+    const kinds: string[] = [];
+    const path = [...Array(101).keys()].map((i) => i / 100);
+    for (const k of [...path, ...path.slice().reverse()]) {
+      unlatched = sideUnlatched(unlatched, k, false);
+      const kind = resolveCoreStage({ hero: HERO, exit: k, still: false, side, unlatched, launcher }).kind;
+      if (kinds[kinds.length - 1] !== kind) kinds.push(kind);
+    }
+    expect(kinds).toEqual(["hero", "side", "hero"]);
+  });
+
+  it("the hero is still fully opaque when it lets go (the fade starts at 0.6)", () => {
+    const leaving = resolveCoreStage({ hero: HERO, exit: SIDE_UNLATCH, still: false, side, unlatched: false });
+    expect(leaving.kind).toBe("hero");
+    expect(leaving.opacity).toBe(1);
+  });
+
+  it("still: steps from the hero in place to the side stage at k = 0.5, with nothing drawn twice", () => {
+    let unlatched = false;
+    const seen: string[] = [];
+    for (const k of [0, 0.3, 0.49, 0.5, 0.51, 0.8, 1, 0.5, 0.49, 0]) {
+      unlatched = sideUnlatched(unlatched, k, true);
+      const p = resolveCoreStage({ hero: HERO, exit: k, still: true, side, unlatched, launcher });
+      seen.push(p.kind);
+      if (p.kind === "hero") expect(p.settle).toBe(0);
+    }
+    expect(seen).toEqual(["hero", "hero", "hero", "side", "side", "side", "side", "side", "hero", "hero"]);
+  });
+});
+
+describe("flights: the hero lets go and the core flies to the side stage (and back)", () => {
+  const side: Rect = { left: 1170, top: 253, width: 208, height: 214.5 };
+  const leaving = resolveCoreStage({ hero: { ...HERO, cy: HERO.cy - 480 }, exit: SIDE_UNLATCH, still: false });
+  const rested = resolveCoreStage({ hero: null, exit: 1, still: false, side, unlatched: true });
+  const back = resolveCoreStage({ hero: { ...HERO, cy: HERO.cy - 300 }, exit: SIDE_RELATCH, still: false });
+
+  function fly(from: CorePresence, to: CorePresence, dt = 1 / 60) {
+    const flight = createFlight();
+    startFlight(flight, from);
+    const out = nonePresence();
+    const frames: CorePresence[] = [];
+    let t = 0;
+    let flying = true;
+    while (flying && t < 3) {
+      t += dt;
+      flying = stepFlight(flight, to, dt, out);
+      frames.push({ ...out, clip: out.clip ? { ...out.clip } : null });
+    }
+    return { frames, t };
+  }
+
+  it("hero to side: lands exactly on the side stage, clipped to it only once it has landed", () => {
+    const { frames, t } = fly(leaving, rested);
+    expect(frames[frames.length - 1]).toEqual(rested);
+    expect(t).toBeLessThanOrEqual(FLIGHT_MAX_S);
+    for (const frame of frames.slice(0, -1)) {
+      expect(frame.kind).toBe("flight");
+      expect(frame.clip).toBeNull();
+      // Its drift stops with the flight's start: the side stage has none.
+      expect(frame.ambient).toBe(false);
+    }
+  });
+
+  it("is critically damped: it shrinks and tilts between the endpoints, never past them", () => {
+    const { frames } = fly(leaving, rested);
+    const at450 = frames[Math.round(0.45 * 60) - 1];
+    expect((leaving.r - at450.r) / (leaving.r - rested.r)).toBeGreaterThan(0.95);
+    let prev = Infinity;
+    for (const frame of frames) {
+      const d = Math.hypot(frame.cx - rested.cx, frame.cy - rested.cy) + Math.abs(frame.r - rested.r);
+      expect(d).toBeLessThanOrEqual(prev + 1e-9);
+      prev = d;
+      expect(frame.r).toBeLessThanOrEqual(leaving.r + 1e-9);
+      expect(frame.r).toBeGreaterThanOrEqual(rested.r - 1e-9);
+      expect(frame.el).toBeGreaterThanOrEqual(HERO_EL - 1e-9);
+      expect(frame.el).toBeLessThanOrEqual(SIDE_EL + 1e-9);
+      expect(frame.opacity).toBe(1);
+    }
+  });
+
+  it("on the way the prisms stand back up, the light returns and the orb, threads and dust go", () => {
+    const { frames } = fly(leaving, rested);
+    expect(leaving.settle).toBe(1);
+    let prev = { settle: 1, glow: leaving.glow, dim: leaving.dim, dust: 1 };
+    for (const frame of frames) {
+      expect(frame.settle).toBeLessThanOrEqual(prev.settle + 1e-12);
+      expect(frame.glow).toBeGreaterThanOrEqual(prev.glow - 1e-12);
+      expect(frame.dim).toBeGreaterThanOrEqual(prev.dim - 1e-12);
+      expect(frame.dust).toBeLessThanOrEqual(prev.dust + 1e-12);
+      prev = frame;
+    }
+    const last = frames[frames.length - 1];
+    expect([last.settle, last.orb, last.threads, last.dust]).toEqual([0, 0, 0, 0]);
+  });
+
+  it("side back to the hero: lands exactly on the hero as it is at k = 0.4", () => {
+    const { frames, t } = fly(rested, back);
+    expect(frames[frames.length - 1]).toEqual(back);
+    expect(t).toBeLessThanOrEqual(FLIGHT_MAX_S);
+    for (const frame of frames) {
+      expect(frame.r).toBeGreaterThanOrEqual(rested.r - 1e-9);
+      expect(frame.r).toBeLessThanOrEqual(back.r + 1e-9);
+    }
+  });
+
+  it("flightFrom leaves from the side stage as drawn", () => {
+    const launcher: Rect = { left: 1344, top: 693, width: 72, height: 72 };
+    expect(flightFrom(rested, launcher)).toBe(rested);
+  });
+});
+
+describe("flightCue: what makes the core fly, and whether it flies over the window", () => {
+  const side: Rect = { left: 1170, top: 253, width: 208, height: 214.5 };
+  const dock: Rect = { left: 997, top: 160, width: 235, height: 200 };
+  const launcher: Rect = { left: 1344, top: 693, width: 72, height: 72 };
+  const heroAt = (k: number) => resolveCoreStage({ hero: HERO, exit: k, still: false, launcher });
+  const sideAtK = (k: number) =>
+    resolveCoreStage({ hero: HERO, exit: k, still: false, launcher, side, unlatched: true });
+  const dockAtK = (k: number, unlatched = false) =>
+    resolveCoreStage({ hero: HERO, exit: k, still: false, launcher, open: true, dock, side, unlatched });
+
+  it("scrolling, resizing and the hero fading start no flight", () => {
+    const memory = createStageMemory();
+    for (const k of [0, 0.2, 0.59, 0.8, 1, 0.3]) expect(flightCue(memory, heroAt(k), true, false)).toBe(false);
+    expect(memory).toEqual({ docked: false, sided: false, dockFlight: false });
+  });
+
+  it("the hero letting go starts one flight, under the page; coming back starts another", () => {
+    const memory = createStageMemory();
+    expect(flightCue(memory, heroAt(0.5), true, false)).toBe(false);
+    expect(flightCue(memory, sideAtK(0.6), true, false)).toBe(true);
+    expect(memory.dockFlight).toBe(false);
+    expect(coreOverWindow("flight", memory)).toBe(false);
+    // In the air and once landed: no second start.
+    expect(flightCue(memory, sideAtK(0.7), true, true)).toBe(false);
+    expect(flightCue(memory, sideAtK(1), true, false)).toBe(false);
+    expect(coreOverWindow("side", memory)).toBe(false);
+    expect(flightCue(memory, heroAt(0.4), true, false)).toBe(true);
+    expect(coreOverWindow("flight", memory)).toBe(false);
+    expect(coreOverWindow("hero", memory)).toBe(false);
+  });
+
+  it("the side stage going (hidden, a narrower window, another page) flies the core into the launcher", () => {
+    const memory = createStageMemory();
+    flightCue(memory, sideAtK(1), true, false);
+    const gone = heroAt(1);
+    expect(gone.kind).toBe("none");
+    expect(flightCue(memory, gone, true, false)).toBe(true);
+    expect(coreOverWindow("flight", memory)).toBe(false);
+    // And coming back (shown again) flies it out.
+    expect(flightCue(memory, sideAtK(1), true, false)).toBe(true);
+  });
+
+  it("opening the window flies it into the dock over the window, from the hero or the side stage", () => {
+    for (const from of [heroAt(0), sideAtK(1)]) {
+      const memory = createStageMemory();
+      flightCue(memory, from, true, false);
+      const open = dockAtK(1, from.kind === "side");
+      expect(open.kind).toBe("dock");
+      expect(flightCue(memory, open, true, false)).toBe(true);
+      expect(memory.dockFlight).toBe(true);
+      expect(coreOverWindow("flight", memory)).toBe(true);
+      expect(coreOverWindow("dock", memory)).toBe(true);
+    }
+  });
+
+  it("closing the window flies it back over the window, and it is under the page again once landed", () => {
+    const memory = createStageMemory();
+    flightCue(memory, sideAtK(1), true, false);
+    flightCue(memory, dockAtK(1, true), true, false);
+    // One start for the close, even though the target is now the side stage.
+    expect(flightCue(memory, sideAtK(1), true, false)).toBe(true);
+    expect(coreOverWindow("flight", memory)).toBe(true);
+    expect(flightCue(memory, sideAtK(1), true, true)).toBe(false);
+    expect(coreOverWindow("side", memory)).toBe(false);
+    // The next flight, hero and side stage only, stays under the page.
+    expect(flightCue(memory, heroAt(0.4), true, false)).toBe(true);
+    expect(coreOverWindow("flight", memory)).toBe(false);
+  });
+
+  it("a close still in the air when the hero lets go stays over the window until it lands", () => {
+    const memory = createStageMemory();
+    flightCue(memory, heroAt(0.5), true, false);
+    flightCue(memory, dockAtK(0.5), true, false);
+    expect(flightCue(memory, heroAt(0.5), true, false)).toBe(true);
+    // Mid-air (inAir) the page is scrolled past 0.6: turn towards the side stage.
+    expect(flightCue(memory, sideAtK(0.7), true, true)).toBe(true);
+    expect(coreOverWindow("flight", memory)).toBe(true);
+  });
+
+  it("with motion off nothing flies, and the memory still follows the target", () => {
+    const memory = createStageMemory();
+    expect(flightCue(memory, sideAtK(1), false, false)).toBe(false);
+    expect(memory.sided).toBe(true);
+    expect(flightCue(memory, dockAtK(1, true), false, false)).toBe(false);
+    expect(memory.docked).toBe(true);
+    expect(memory.dockFlight).toBe(false);
+    expect(flightCue(memory, heroAt(0), false, false)).toBe(false);
+    expect(memory).toEqual({ docked: false, sided: false, dockFlight: false });
+  });
+
+  it("docked is over the window whatever flew it there", () => {
+    expect(coreOverWindow("dock", createStageMemory())).toBe(true);
+    expect(coreOverWindow("none", { docked: false, sided: false, dockFlight: true })).toBe(false);
+  });
+});
+
+describe("pinnedChipWidth: the hero's keep-out is the idle capsule, whatever the label says", () => {
+  it("takes the capsule's width only while it shows the bare name", () => {
+    expect(pinnedChipWidth(Number.NaN, 164, true)).toBe(164);
+    // A state label or a visit suggestion widens the capsule: not the keep-out.
+    expect(pinnedChipWidth(164, 322, false)).toBe(164);
+    expect(pinnedChipWidth(164, 171, true)).toBe(171);
+  });
+
+  it("before the idle capsule has been measured, stays unmeasured (launcherFootprint then estimates)", () => {
+    const unknown = pinnedChipWidth(Number.NaN, 322, false);
+    expect(Number.isNaN(unknown)).toBe(true);
+    const hex = launcherBox(1440, 900);
+    expect(launcherFootprint(hex, unknown)).toEqual(launcherFootprint(hex, Number.NaN));
+  });
+
+  it("never exceeds the fixed maximum, and ignores a capsule that cannot be measured", () => {
+    expect(LAUNCHER_CHIP_MAX_PX).toBe(260);
+    expect(pinnedChipWidth(Number.NaN, 900, true)).toBe(LAUNCHER_CHIP_MAX_PX);
+    expect(pinnedChipWidth(164, Number.NaN, true)).toBe(164);
+    expect(pinnedChipWidth(164, 0, true)).toBe(164);
+  });
+
+  it("so a suggestion showing in the capsule never resizes the hero core", () => {
+    const { stage, copyRight, viewRight } = laptopHero(1440, 900);
+    const hex = launcherBox(1440, 900);
+    const place = (chip: number) =>
+      heroCorePlacement({ stage, copyRight, viewRight, keepOut: keepOutAround(launcherFootprint(hex, chip)) });
+    const idle = pinnedChipWidth(Number.NaN, 164, true);
+    const suggesting = pinnedChipWidth(idle, 322, false);
+    expect(place(suggesting)).toEqual(place(idle));
+    // Measured as it is, the wider capsule would have shrunk the core.
+    expect(place(322).r).toBeLessThan(place(idle).r);
+  });
+});
+
+describe("readingHome and readingTargets: the cell raised for what is being read", () => {
+  const ANCHORS = knowledgeBase.map((item) => item.anchor);
+
+  it("raises every note that lives at the home on the reading line, and only those", () => {
+    const anchors = ["top", "work-a", "work-b", "skills", "skills", "experience-x"];
+    expect(readingTargets("work-b", anchors)).toEqual([0, 0, 1, 0, 0, 0]);
+    expect(readingTargets("skills", anchors)).toEqual([0, 0, 0, 1, 1, 0]);
+    // A section's own id raises only notes anchored on the section itself.
+    expect(readingTargets("work", anchors)).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+
+  it("raises nothing in the hero, between homes, or at a home no note lives at", () => {
+    const anchors = ["top", "work-a", "skills"];
+    expect(readingTargets(null, anchors)).toEqual([0, 0, 0]);
+    expect(readingTargets("top", anchors)).toEqual([0, 0, 0]);
+    expect(readingTargets("experience-y", anchors)).toEqual([0, 0, 0]);
+    expect(readingHome(null, anchors)).toBeNull();
+    expect(readingHome("top", anchors)).toBeNull();
+    expect(readingHome("experience-y", anchors)).toBeNull();
+    expect(readingHome("skills", anchors)).toBe("skills");
+  });
+
+  it("on the real notes: shared homes fan out, and every home resolves", () => {
+    const count = (home: string) => readingTargets(home, ANCHORS).filter((v) => v === 1).length;
+    expect(count("skills")).toBe(4);
+    expect(count("background")).toBe(4);
+    expect(count("experience-khs")).toBe(2);
+    expect(count("work-hindi-semantic-search")).toBe(1);
+    expect(count("contact")).toBe(1);
+    // Every note but the hero's own is raised by exactly one home.
+    const raised = new Array<number>(ANCHORS.length).fill(0);
+    for (const home of homeIds()) {
+      readingTargets(home, ANCHORS).forEach((v, i) => {
+        raised[i] += v;
+      });
+    }
+    ANCHORS.forEach((anchor, i) => expect(raised[i]).toBe(anchor === "top" ? 0 : 1));
+  });
+
+  it("the section's cool light is softer in the side stage, so the raised cell stands out", () => {
+    expect(SIDE_SECTION_LEVEL).toBeGreaterThan(0);
+    expect(SIDE_SECTION_LEVEL).toBeLessThanOrEqual(0.6);
+  });
+});
+
+describe("hero.css: the side stage and the reading row's tick", () => {
+  const css = readFileSync(fileURLToPath(new URL("../app/hero.css", import.meta.url)), "utf8").replace(
+    /\/\*[\s\S]*?\*\//g,
+    "",
+  );
+  // Innermost blocks only: each rule's selector list and its declarations.
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].trim(), body: m[2] }));
+  const tick = rules.filter((rule) => rule.selector.includes("[data-reading]") && rule.selector.includes("::before"));
+
+  it("draws the tick in the cool mark colour, never the copilot's warm one", () => {
+    expect(tick.length).toBeGreaterThan(0);
+    const colour = tick.find((rule) => /background(-color)?:/.test(rule.body));
+    expect(colour?.body).toMatch(/var\(--mark-cool/);
+    for (const rule of rules.filter((r) => r.selector.includes("[data-reading]"))) {
+      expect(rule.body).not.toMatch(/--accent|--mark-accent|--scene-accent/);
+    }
+  });
+
+  it("the tick is 2px wide", () => {
+    expect(tick.some((rule) => /width:\s*2px/.test(rule.body))).toBe(true);
+  });
+
+  it("the side stage's caption and control are out of reach until it shows", () => {
+    const base = rules.find((rule) => rule.selector === ".side-stage");
+    expect(base?.body).toMatch(/position:\s*fixed/);
+    expect(base?.body).toMatch(/visibility:\s*hidden/);
+    const shown = rules.find((rule) => rule.selector === '.side-stage[data-shown="true"]');
+    expect(shown?.body).toMatch(/visibility:\s*visible/);
+  });
+
+  it("reserves the caption's height that sideStageBox keeps clear above the launcher", () => {
+    const frame = rules.find((rule) => rule.selector === ".side-stage-words");
+    expect(frame?.body).toMatch(new RegExp(`max-height:\\s*${SIDE_CAPTION_PX}px`));
+    // 8px above, three 18.2px lines of 13px text at the narrowest, a 44px control.
+    expect(8 + 3 * 13 * 1.4 + 44).toBeLessThanOrEqual(SIDE_CAPTION_PX);
+  });
+});
+
+describe("the side stage's sources: one reading line, the agreed words", () => {
+  const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
+  const stage = read("../components/scene/SideStage.tsx");
+  const core = read("../components/scene/MemoryCore.tsx");
+
+  it("says what the raised cell means, in the plan's words", () => {
+    expect(stage).toContain('SIDE_CAPTION = "The raised cell is the note for what you are reading."');
+  });
+
+  it("marks the row with the attribute hero.css ticks", () => {
+    expect(stage).toContain('READING_ATTR = "data-reading"');
+    expect(read("../app/hero.css")).toContain("li[data-reading] h3::before");
+  });
+
+  it("neither the core nor the stage builds a reading band of its own (reading-line.ts, via the visit)", () => {
+    for (const source of [stage, core]) {
+      expect(source).not.toMatch(/IntersectionObserver|rootMargin/);
+      expect(source).toContain('useVisit((v) => v.home)');
+    }
+  });
+
+  it("the stage's control is a 44px target and the layout mounts the stage before the launcher", () => {
+    const css = read("../app/hero.css");
+    const toggle = css.slice(css.indexOf(".side-stage-toggle {"), css.indexOf("}", css.indexOf(".side-stage-toggle {")));
+    expect(toggle).toMatch(/min-height:\s*44px/);
+    const layout = read("../app/layout.tsx");
+    expect(layout.indexOf("<SideStage />")).toBeGreaterThan(layout.indexOf("</div>\n          </div>"));
+    expect(layout.indexOf("<SideStage />")).toBeLessThan(layout.indexOf("<CopilotHost />"));
+  });
+});
+
+describe("samePresence: a scroll that moves nothing wakes nothing", () => {
+  const a: CorePresence = {
+    kind: "side",
+    cx: 1200,
+    cy: 400,
+    r: 90,
+    el: 0.96,
+    opacity: 1,
+    dim: 1,
+    glow: 0,
+    settle: 0,
+    orb: 0,
+    threads: 0,
+    dust: 0,
+    ambient: false,
+    clip: { left: 1100, top: 300, width: 200, height: 200 },
+  };
+
+  it("is the same within 0.1px and with an equal clip in a new object", () => {
+    expect(samePresence(a, { ...a, cx: a.cx + 0.05, clip: { ...a.clip! } })).toBe(true);
+  });
+
+  it("differs on kind, a moved centre, a factor, ambient, or the clip", () => {
+    expect(samePresence(a, { ...a, kind: "hero" })).toBe(false);
+    expect(samePresence(a, { ...a, cy: a.cy + 0.5 })).toBe(false);
+    expect(samePresence(a, { ...a, glow: 0.2 })).toBe(false);
+    expect(samePresence(a, { ...a, ambient: true })).toBe(false);
+    expect(samePresence(a, { ...a, clip: null })).toBe(false);
+    expect(samePresence(a, { ...a, clip: { ...a.clip!, top: 301 } })).toBe(false);
+    expect(samePresence({ ...a, clip: null }, { ...a, clip: null })).toBe(true);
   });
 });

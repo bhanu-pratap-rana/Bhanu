@@ -50,7 +50,7 @@ function PlayButton({
       type="button"
       onClick={onPlay}
       aria-label={ariaLabel}
-      className="tap absolute bottom-3 left-3 inline-flex items-center gap-2 rounded-lg bg-ink px-4 text-[15px] font-semibold text-ground hover:bg-[color-mix(in_oklab,var(--ink)_88%,var(--ground))] forced-colors:border forced-colors:border-[ButtonText]"
+      className="tap absolute bottom-3 left-3 inline-flex items-center gap-2 rounded-lg bg-ink px-4 text-meta font-semibold text-ground hover:bg-[color-mix(in_oklab,var(--ink)_88%,var(--ground))] forced-colors:border forced-colors:border-[ButtonText]"
     >
       <Play size={16} aria-hidden="true" fill="currentColor" />
       {label}
@@ -187,7 +187,7 @@ export function ProjectGallery({ project }: Readonly<{ project: Project }>) {
   const media = project.media ?? [];
   if (media.length === 0) return null;
   return (
-    <section className="mt-12" aria-labelledby="media-title">
+    <section className="section" aria-labelledby="media-title">
       <h2 id="media-title" className="section-title">
         See it working
       </h2>
@@ -197,7 +197,7 @@ export function ProjectGallery({ project }: Readonly<{ project: Project }>) {
             <figure>
               <MediaItem media={item} projectName={project.name} />
               {item.caption ? (
-                <figcaption className="mt-2 text-[15px] text-muted">{item.caption}</figcaption>
+                <figcaption className="mt-2 text-meta text-muted">{item.caption}</figcaption>
               ) : null}
             </figure>
           </li>

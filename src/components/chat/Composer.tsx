@@ -118,7 +118,7 @@ export function Composer() {
           rows={isPaste ? 6 : 2}
           enterKeyHint="send"
           autoComplete="off"
-          className="block w-full resize-none rounded-md border border-control bg-surface px-3 py-2.5 text-[16px] leading-[1.4] text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ink"
+          className="block w-full resize-none rounded-md border border-control bg-surface-4 px-3 py-2.5 text-[16px] leading-[1.4] text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-mark-cool"
         />
         {nearLimit ? (
           <p id="copilot-count" className="mt-1 text-[13px] text-muted">

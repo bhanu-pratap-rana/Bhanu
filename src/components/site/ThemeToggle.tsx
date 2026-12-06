@@ -2,7 +2,7 @@
 
 import { Moon, Sun } from "lucide-react";
 
-const COLORS = { light: "#eef1fb", dark: "#060a1c" } as const;
+const COLORS = { light: "#f5f1e8", dark: "#060a1c" } as const;
 
 /**
  * Light / dark switch. Both icons are always rendered and CSS shows the one

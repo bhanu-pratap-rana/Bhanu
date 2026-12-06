@@ -7,14 +7,15 @@ import { FOOTER_ID, lastUpdatedIso, lastUpdatedLabel, RESUME_FILENAME } from "@/
  * on laptop windows under 800px tall (hero.css) and project pages have no
  * other email, so this line is where those visitors find it; at the end of a
  * long page it also saves the scroll back up. The id keeps old /#contact
- * links and the copilot's contact note landing here.
+ * links and the copilot's contact note landing here. Order, as in the hero:
+ * email, LinkedIn, GitHub, then Resume (the header's label, plain "Resume").
  */
 export function SiteFooter() {
   return (
     <footer
       id={FOOTER_ID}
       tabIndex={-1}
-      className="measure mt-24 scroll-mt-4 border-t border-hairline pb-28 pt-4 text-[15px] text-muted outline-none lg:pb-10"
+      className="measure rule-fade mt-24 pb-28 pt-4 text-meta text-muted outline-none lg:pb-10"
     >
       <ul className="flex flex-wrap items-center gap-x-5">
         <li className="flex min-w-0 items-center gap-1">
@@ -52,7 +53,7 @@ export function SiteFooter() {
             download={RESUME_FILENAME}
             className="link tap inline-flex items-center"
           >
-            Resume (PDF)
+            Resume
           </a>
         </li>
         <li className="tap inline-flex items-center">

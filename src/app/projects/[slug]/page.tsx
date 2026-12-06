@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AskButton } from "@/components/chat/AskButton";
+import { firstPerson } from "@/components/sections/display";
+import { PipelineList } from "@/components/sections/PipelineDiagram";
 import { ProjectGallery } from "@/components/sections/ProjectMedia";
 import {
   basisLabel,
@@ -73,18 +75,18 @@ export default async function ProjectPage({
       <p>
         <Link
           href={workAnchorHref(project)}
-          className="link tap inline-flex items-center text-[15px] text-muted"
+          className="link tap inline-flex items-center text-meta text-muted"
         >
           Back to all work
         </Link>
       </p>
 
       <header className="mt-4">
-        <h1 className="display text-[clamp(36px,9vw,60px)]">{project.name}</h1>
-        <p className="mt-3 text-muted">{project.attribution}</p>
+        <h1 className="display text-page-title">{project.name}</h1>
+        <p className="mt-3 text-meta text-muted">{firstPerson(project.attribution)}</p>
       </header>
 
-      <p className="mt-6 text-[20px] font-medium leading-[1.35]">
+      <p className="mt-6 text-title font-medium leading-[1.35]">
         {project.summary}
       </p>
 
@@ -92,7 +94,7 @@ export default async function ProjectPage({
         <p className="mt-3 text-muted">{project.note}</p>
       ) : null}
 
-      <ul className="mt-4 flex flex-wrap items-center gap-x-5">
+      <ul className="mt-4 flex flex-wrap items-center gap-x-5 text-list">
         {projectLinks(project, { details: false, codeLabel: "Code on GitHub" }).map(
           (link) => (
             <li key={link.kind}>
@@ -120,44 +122,37 @@ export default async function ProjectPage({
       <ProjectGallery project={project} />
 
       {project.pipeline ? (
-        <section className="mt-12" aria-labelledby="pipeline-title">
+        <section className="section" aria-labelledby="pipeline-title">
           <h2 id="pipeline-title" className="section-title">
             How it fits together
           </h2>
-          <ol className="border-t border-hairline">
-            {project.pipeline.map((step, index) => (
-              <li
-                key={step.node}
-                className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 border-b border-hairline py-3 md:grid-cols-[2rem_12rem_minmax(0,1fr)] md:gap-x-6"
-              >
-                <span className="text-muted">{index + 1}</span>
-                <span className="font-semibold">{step.node}</span>
-                <span className="text-[16px] leading-[1.5] text-muted max-md:col-start-2">
-                  {step.detail}
-                </span>
-              </li>
-            ))}
-          </ol>
+          <PipelineList steps={project.pipeline} labelledBy="pipeline-title" />
         </section>
       ) : null}
 
       {detail ? (
-        <section className="mt-12" aria-labelledby="detail-title">
+        <section className="section" aria-labelledby="detail-title">
           <h2 id="detail-title" className="section-title">
             In more detail
           </h2>
-          <p>{shown?.text}</p>
-          <p className="mt-3 text-[15px] text-muted">
-            {basisLabel[detail.basis]}.{" "}
-            {shown?.trimmed
-              ? `The copilot reads this note when you ask about ${project.name}, plus a line that keeps it from claiming more than the project does.`
-              : `This is the note the copilot reads when you ask about ${project.name}.`}
-          </p>
+          {/* The copilot's own source note, shown as it is and framed as
+              such: it speaks about Bhanu in the third person, as the
+              copilot does; the page around it speaks as "I". */}
+          <figure className="note-card">
+            <figcaption className="note-card-label">The note the copilot reads</figcaption>
+            <p>{shown?.text}</p>
+            <p className="mt-3 text-meta text-muted">
+              {firstPerson(basisLabel[detail.basis])}.{" "}
+              {shown?.trimmed
+                ? `When you ask about ${project.name}, the copilot reads this plus a line that keeps it from claiming more than the project does.`
+                : `The copilot reads this when you ask about ${project.name}.`}
+            </p>
+          </figure>
         </section>
       ) : null}
 
       {showsBuiltWith(project) ? (
-        <section className="mt-12" aria-labelledby="stack-title">
+        <section className="section" aria-labelledby="stack-title">
           <h2 id="stack-title" className="section-title">
             Built with
           </h2>

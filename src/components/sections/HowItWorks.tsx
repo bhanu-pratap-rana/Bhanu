@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { AskButton } from "@/components/chat/AskButton";
+import { type HowItWorksStep, HowItWorksSteps } from "@/components/sections/HowItWorksSteps";
 import { getKnowledgeItem, knowledgeBase } from "@/lib/knowledge";
 import { RETRIEVAL_K } from "@/lib/rag";
 import { evaluateRetrieval } from "@/lib/retrieval-golden";
 import { sourceRepoUrl } from "@/lib/site";
 
-const steps = [
+// The rows of the numbered list. The first four are the ones the copilot's
+// retrieval is played through (HowItWorksSteps); the fifth is the fallback.
+const steps: HowItWorksStep[] = [
   {
     node: "Your question",
     detail:
@@ -65,20 +68,7 @@ export function HowItWorks() {
         </p>
       </div>
 
-      <ol className="mt-6 border-t border-hairline">
-        {steps.map((step, index) => (
-          <li
-            key={step.node}
-            className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 border-b border-hairline py-3 md:grid-cols-[2rem_12rem_minmax(0,1fr)] md:gap-x-6"
-          >
-            <span className="text-muted">{index + 1}</span>
-            <span className="font-semibold">{step.node}</span>
-            <span className="text-[16px] leading-[1.5] text-muted max-md:col-start-2">
-              {step.detail}
-            </span>
-          </li>
-        ))}
-      </ol>
+      <HowItWorksSteps steps={steps} />
 
       <div className="mt-6 space-y-4">
         <p>

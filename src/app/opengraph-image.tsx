@@ -1,14 +1,21 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ImageResponse } from "next/og";
-import { currentRole, profile } from "@/lib/knowledge";
+import { identity, profile } from "@/lib/knowledge";
 
-// The same role line as the hero: the resume title at the current employer.
-const ROLE = currentRole.line;
+// The same two lines, in the same order, as the hero: what he works as, then
+// the official designation at the current employer.
+const ROLE = identity.positioning;
+const POSITION = identity.position;
+// Broken after the designation, so the employer's name is never split across lines.
+const [POSITION_HEAD, POSITION_TAIL] = [
+  `${identity.designation},`,
+  POSITION.slice(identity.designation.length + 2),
+];
 // Proof in plain words; both numbers are on the resume (see profile.statement).
 const PROOF = "Semantic search over 1,633 Hindi books. A learning app piloted with 570+ students in Assam.";
 
-export const alt = `${profile.name}, ${ROLE}. ${PROOF}`;
+export const alt = `${profile.name}, ${ROLE}. ${POSITION}. ${PROOF}`;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -113,8 +120,12 @@ export default async function OpengraphImage() {
           <div style={{ fontSize: 72, fontWeight: 700, lineHeight: 1, whiteSpace: "nowrap" }}>
             {profile.name}
           </div>
-          <div style={{ fontSize: 30, lineHeight: 1.3, marginTop: 28, color: ACCENT }}>
+          <div style={{ fontSize: 34, fontWeight: 700, lineHeight: 1.2, marginTop: 28, color: ACCENT }}>
             {ROLE}
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", fontSize: 26, lineHeight: 1.3, marginTop: 8, color: INK }}>
+            <div>{POSITION_HEAD}</div>
+            <div>{POSITION_TAIL}</div>
           </div>
           <div style={{ fontSize: 27, lineHeight: 1.4, marginTop: 24, color: MUTED }}>
             {PROOF}

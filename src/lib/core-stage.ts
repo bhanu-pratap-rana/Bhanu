@@ -9,10 +9,11 @@
 // the overhanging name's).
 //
 // Below the placement: the staging (resolveCoreStage), which turns the hero
-// placement and its exit progress, or the copilot window's dock, into the
-// presence values the renderer draws from; the flights between them; and
-// the renderer's pixel budget and scissor maths. Nothing here imports the
-// renderer or its physics: MemoryCore loads this eagerly.
+// placement and its exit progress, the copilot window's dock, or the side
+// stage beside the reading column, into the presence values the renderer
+// draws from; the flights between them; and the renderer's pixel budget and
+// scissor maths. Nothing here imports the renderer or its physics:
+// MemoryCore loads this eagerly.
 
 export type Rect = { left: number; top: number; width: number; height: number };
 export type CorePlacement = { cx: number; cy: number; r: number };
@@ -214,8 +215,11 @@ function clampToKeepOut(p: CorePlacement, keepOut: Rect): number {
 // Staging (K4): where the core is drawn and how present it is. The renderer
 // reads only these values; nothing in it knows about scroll progress.
 
-/** hero, dock and none are where it rests; flight is the way between (open, close). */
-export type CoreKind = "hero" | "dock" | "flight" | "none";
+/**
+ * hero, dock, side and none are where it rests; flight is the way between
+ * (the window opening or closing, the hero letting go for the side stage).
+ */
+export type CoreKind = "hero" | "dock" | "side" | "flight" | "none";
 
 /**
  * Everything the renderer needs to place and show the core. All factors are
@@ -244,8 +248,9 @@ export type CorePresence = {
   /** Time-based motion: drift, breathing, dust, the pointer's lift. */
   ambient: boolean;
   /**
-   * Viewport box to draw inside (the dock's visible part; zero-sized when
-   * none of it shows); null: the renderer clips to the cluster only.
+   * Viewport box to draw inside (the dock's visible part, zero-sized when
+   * none of it shows; the side stage's box); null: the renderer clips to
+   * the cluster only.
    */
   clip: Rect | null;
 };
@@ -304,6 +309,154 @@ export function dockPlacement(dock: Rect): CorePlacement {
     r,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Side stage. On a laptop with a free gutter right of the reading column the
+// core does not fade out with the hero: it flies to a small fixed stage in
+// that gutter and rests there, where the section being read keeps its cool
+// light and the row on the reading line raises its cell. Nothing moves on
+// its own there (no drift, orb, threads or dust), so the renderer sleeps
+// between the visitor's own scrolls.
+
+/**
+ * Camera elevation in the side stage: 55 degrees, more from above than the
+ * hero, so each cell's top face (where its state shows) stays about 20px
+ * tall when the whole core is only 200px across.
+ */
+export const SIDE_EL = 0.96;
+
+/**
+ * How far the drawn core reaches from (cx, cy) in the side stage, in units
+ * of r: at SIDE_EL, from every azimuth (the drift stops wherever it was
+ * when the hero let go), with no pointer lean, prisms at their tallest, and
+ * the floor's visible ring. No orb there. Perspective widens the near side
+ * as r grows against the viewport's height: these hold up to r = 0.18 of
+ * it, and sideStageBox never goes past that (SIDE_R_PER_VIEW_H). Checked
+ * against three's camera in core-stage.test.ts.
+ */
+export const SIDE_EXTENT = { side: 1.14, up: 1.24, down: 1.08 } as const;
+
+/** The gutter right of the reading column must be this wide for a side stage. */
+export const SIDE_GUTTER_MIN_PX = 216;
+/** Clear space left and right of the stage's box inside the gutter. */
+export const SIDE_MARGIN_PX = 28;
+/** The stage's radius (half its box's width): never drawn smaller, never larger. */
+export const SIDE_R_MIN_PX = 80;
+export const SIDE_R_MAX_PX = 150;
+/**
+ * The drawn core's r never passes this share of the viewport's height:
+ * SIDE_EXTENT holds only up to it. Under the old 104px ceiling the caption's
+ * room kept r there anyway; at 150 a short wide window (1920x601) would not.
+ */
+export const SIDE_R_PER_VIEW_H = 0.18;
+/** Clear space between the laptop's compact bar and the stage. */
+export const SIDE_TOP_GAP_PX = 16;
+/**
+ * Height kept under the stage for its caption and its Hide control (three
+ * 18px lines at the narrowest, a gap and a 44px control). hero.css caps
+ * `.side-stage-words` at the same height.
+ */
+export const SIDE_CAPTION_PX = 108;
+
+/**
+ * The side stage's radius for a gutter: `clamp(80, (gutter - 56) / 2, 150)`,
+ * and 0 (no side stage) in a gutter under 216px. A 1280px laptop has 178px:
+ * there the launcher carries the visit alone; a 1366 laptop gets about 102,
+ * a 1440 one about 121, and from a 356px gutter (1920 and up) it stops at 150.
+ */
+export function sideRadius(gutter: number): number {
+  if (!Number.isFinite(gutter) || gutter < SIDE_GUTTER_MIN_PX) return 0;
+  return clamp(SIDE_R_MIN_PX, (gutter - 2 * SIDE_MARGIN_PX) / 2, SIDE_R_MAX_PX);
+}
+
+export type SideStageInput = {
+  /** The canvas box: the viewport less any classic scrollbar. */
+  viewW: number;
+  viewH: number;
+  /** Right edge of the reading column (`main .measure`), viewport px. */
+  measureRight: number;
+  /** Where the launcher rests (launcherRestBox). */
+  launcher: Rect;
+  /** Height of the fixed compact bar over the top of the view (--bar-h); 0 without one. */
+  barH: number;
+};
+
+/**
+ * The side stage's box in viewport px, or null where there is no room for
+ * one. Across: 2R wide, starting 28px right of the reading column (anchored
+ * to the column, not centred in the gutter, so the cell stays near its
+ * row). Down: as tall as the core's reach at that width, centred between
+ * the compact bar and the launcher's keep-out; a short window first moves
+ * it up so its caption still clears the launcher, then shrinks it, and
+ * under an 80px radius there is none. It also shrinks so the drawn core's r
+ * stays within SIDE_R_PER_VIEW_H of the viewport's height.
+ */
+export function sideStageBox({
+  viewW,
+  viewH,
+  measureRight,
+  launcher,
+  barH,
+}: SideStageInput): Rect | null {
+  if (!finite(viewW, viewH, measureRight, launcher.top) || viewW <= 0 || viewH <= 0) return null;
+  let radius = sideRadius(viewW - measureRight);
+  if (radius <= 0) return null;
+  // r = radius / SIDE_EXTENT.side (sidePlacement), kept within its share of the height.
+  radius = Math.min(radius, SIDE_R_PER_VIEW_H * SIDE_EXTENT.side * viewH);
+  const bar = Number.isFinite(barH) && barH > 0 ? barH : 0;
+  const top = bar + SIDE_TOP_GAP_PX;
+  // The band ends where the launcher's keep-out begins.
+  const floor = Math.min(viewH, launcher.top - KEEP_OUT_MARGIN_PX);
+  // Box height per px of radius: the core's reach up and down at that width.
+  const span = (SIDE_EXTENT.up + SIDE_EXTENT.down) / SIDE_EXTENT.side;
+  const room = floor - SIDE_CAPTION_PX - top;
+  if (span * radius > room) radius = room / span;
+  if (!(radius >= SIDE_R_MIN_PX)) return null;
+  const height = span * radius;
+  return {
+    left: measureRight + SIDE_MARGIN_PX,
+    top: clamp(top, (bar + floor) / 2 - height / 2, floor - SIDE_CAPTION_PX - height),
+    width: 2 * radius,
+    height,
+  };
+}
+
+/**
+ * The core in its side stage: as large as fits the box, centred across it,
+ * and placed so its reach above and below the centre is centred down it.
+ * r is 0 when the box has no room.
+ */
+export function sidePlacement(stage: Rect): CorePlacement {
+  const { left, top, width, height } = stage;
+  if (!finite(left, top, width, height)) return { cx: 0, cy: 0, r: 0 };
+  const span = SIDE_EXTENT.up + SIDE_EXTENT.down;
+  const r = Math.max(0, Math.min(width / (2 * SIDE_EXTENT.side), height / span));
+  return {
+    cx: left + width / 2,
+    cy: top + SIDE_EXTENT.up * r + Math.max(0, height - span * r) / 2,
+    r,
+  };
+}
+
+/**
+ * Room kept above the box when drawing, in units of r: the light shaft and
+ * halo over a cited note in the back row rise past the tallest prism, and a
+ * straight cut through them would read as a fault. The gutter above the
+ * stage is empty (at most the compact bar, which sits in front).
+ */
+export const SIDE_SHAFT_ROOM = 0.32;
+
+/** What may be drawn for a side stage: its box, with the shafts' room above it. */
+export function sideClip(stage: Rect): Rect {
+  const room = SIDE_SHAFT_ROOM * sidePlacement(stage).r;
+  return { left: stage.left, top: stage.top - room, width: stage.width, height: stage.height + room };
+}
+
+/** Hero exit progress at which the hero lets go of the core for the side stage. */
+export const SIDE_UNLATCH = 0.6;
+/** Coming back, the hero takes the core again at this progress. */
+export const SIDE_RELATCH = 0.4;
+
 /** Exit progress over which the prisms settle (before the fade). */
 export const EXIT_SETTLE = [0.1, 0.6] as const;
 /** Exit progress over which the core fades out. */
@@ -374,6 +527,20 @@ export function exitHeight(settle: number, ring: number, maxRing: number): numbe
   return 1 - (1 - EXIT_HEIGHT) * smooth(local);
 }
 
+/**
+ * Whether the hero has let go of the core for the side stage, from whether
+ * it had (`prev`) and the hero's exit progress: it lets go at k >= 0.6 (the
+ * prisms have settled, the fade has not begun) and takes the core back at
+ * k <= 0.4, so resting anywhere near the hero's edge never sends the core
+ * back and forth. Still (reduced motion, paused): no hysteresis is needed,
+ * nothing flies; the one step is at 0.5, where the hero steps away.
+ */
+export function sideUnlatched(prev: boolean, exit: number, still: boolean): boolean {
+  const k = Number.isFinite(exit) ? clamp01(exit) : 0;
+  if (still) return k >= STILL_STEP;
+  return prev ? k > SIDE_RELATCH : k >= SIDE_UNLATCH;
+}
+
 export type StageInput = {
   /** The hero placement at the current scroll (it follows the hero rect), or null without one. */
   hero: CorePlacement | null;
@@ -389,12 +556,21 @@ export type StageInput = {
   clip?: Rect | null;
   /** The launcher's box: with one, "none" rests on its hex, the door the core goes through. */
   launcher?: Rect | null;
+  /** The side stage's box (sideStageBox) where this page and window have one; null: no side stage. */
+  side?: Rect | null;
+  /** The hero has let go of the core (sideUnlatched). Only read with `side`. */
+  unlatched?: boolean;
 };
 
 /**
  * Where the core is and how present it is.
  * - Open window with a dock that has room: the dock, fully lit, dust off,
  *   clipped to the dock's visible part, wherever the hero is.
+ * - A side stage the hero has let go for (`side` with `unlatched`): in its
+ *   box and clipped to it (sideClip), standing and fully lit, seen from
+ *   above, with no orb, threads, dust or ambient motion. Without one, or
+ *   while the hero still holds the core, everything below is exactly as it
+ *   was.
  * - Hero: exactly on the hero placement (no lag while scrolling). Over k
  *   0.1 to 0.6 the prisms settle and the glow dims to 0.4, then the core
  *   fades over 0.6 to 1. Still: one step at k = 0.5.
@@ -409,6 +585,8 @@ export function resolveCoreStage({
   dock,
   clip,
   launcher,
+  side,
+  unlatched,
 }: StageInput): CorePresence {
   const docked = open && dock ? dockPlacement(dock) : null;
   if (dock && docked && docked.r > 0) {
@@ -427,6 +605,26 @@ export function resolveCoreStage({
       dust: 0,
       ambient: !still,
       clip: { ...(clip ?? dock) },
+    };
+  }
+
+  const sided = side && unlatched ? sidePlacement(side) : null;
+  if (side && sided && sided.r > 0) {
+    return {
+      kind: "side",
+      cx: sided.cx,
+      cy: sided.cy,
+      r: sided.r,
+      el: SIDE_EL,
+      opacity: 1,
+      dim: 1,
+      glow: 1,
+      settle: 0,
+      orb: 0,
+      threads: 0,
+      dust: 0,
+      ambient: false,
+      clip: sideClip(side),
     };
   }
 
@@ -481,6 +679,23 @@ export function launcherFootprint(hex: Rect, chipWidth: number): Rect {
     Number.isFinite(chipWidth) && chipWidth > 0 ? chipWidth : LAUNCHER_CHIP_ESTIMATE_PX + tuck;
   const left = Math.min(hex.left, hex.left + tuck - width);
   return { left, top: hex.top, width: hex.left + hex.width - left, height: hex.height };
+}
+
+/** The widest capsule the hero's keep-out ever allows for. */
+export const LAUNCHER_CHIP_MAX_PX = 260;
+
+/**
+ * The capsule width the hero's keep-out is built from: the idle capsule's
+ * ("Ask my copilot" alone), pinned. `measured` is the capsule's laid-out
+ * width now and `idle` whether it shows the bare name; with a state label
+ * or a visit suggestion in it the last idle width (`prev`) is kept, so a
+ * longer label never resizes the hero core. Never more than
+ * LAUNCHER_CHIP_MAX_PX. Not a number until the idle capsule has been
+ * measured once: launcherFootprint then uses its estimate.
+ */
+export function pinnedChipWidth(prev: number, measured: number, idle: boolean): number {
+  if (!idle || !Number.isFinite(measured) || measured <= 0) return prev;
+  return Math.min(measured, LAUNCHER_CHIP_MAX_PX);
 }
 
 /** The core's radius when it has shrunk into the launcher's hex. */
@@ -609,11 +824,13 @@ export function dockClip(dock: Rect, visible: Rect, inset = 1): Rect {
 }
 
 // ---------------------------------------------------------------------------
-// Flights. Only opening and closing the window move the core between the
-// hero, the dock and the launcher; everything else (scroll, resize, font
-// load, the window tucking) follows exactly. A flight springs cx, cy, r and
-// el, critically damped (no overshoot, ~450ms), toward the target as it is
-// each frame, and blends the rest of the presence on the same spring.
+// Flights. Opening and closing the window move the core between the hero
+// (or the side stage), the dock and the launcher, and the hero letting go
+// (sideUnlatched) moves it between the hero and the side stage; everything
+// else (scroll, resize, font load, the window tucking) follows exactly. A
+// flight springs cx, cy, r and el, critically damped (no overshoot,
+// ~450ms), toward the target as it is each frame, and blends the rest of
+// the presence on the same spring.
 
 /** Critically damped: from rest, 97% of the way in 450ms, never past it. */
 export const FLIGHT_OMEGA = 12;
@@ -682,11 +899,90 @@ export function startFlight(f: Flight, from: CorePresence): void {
   f.active = true;
 }
 
+/** What the staging remembers between targets, to tell when the core must fly. */
+export type StageMemory = {
+  /** The last target was the dock. */
+  docked: boolean;
+  /** The last target was the side stage. */
+  sided: boolean;
+  /** The flight in the air (or the last one) is to or from the dock. */
+  dockFlight: boolean;
+};
+
+export function createStageMemory(): StageMemory {
+  return { docked: false, sided: false, dockFlight: false };
+}
+
+/**
+ * Whether the new target starts a flight, and what kind; updates `memory`.
+ * Two things fly the core. The window opening or closing (the target
+ * becomes the dock, or stops being it): from where the core is drawn into
+ * the dock, and back. And the side stage taking or losing the core (the
+ * hero letting go or coming back; the stage hidden, shown, or gone with the
+ * window's width or the page): between the hero, the side stage and the
+ * launcher. Everything else is followed exactly. `canFly` is false with
+ * motion off: nothing flies then. `inAir`: a flight is under way; a dock
+ * flight turned towards or away from the side stage in mid-air is still a
+ * dock flight until it lands.
+ */
+export function flightCue(
+  memory: StageMemory,
+  next: CorePresence,
+  canFly: boolean,
+  inAir: boolean,
+): boolean {
+  const docked = isDocked(next);
+  const sided = next.kind === "side";
+  let start = false;
+  if (docked !== memory.docked) {
+    start = canFly;
+    if (start) memory.dockFlight = true;
+  } else if (sided !== memory.sided && canFly) {
+    start = true;
+    memory.dockFlight = inAir && memory.dockFlight;
+  }
+  memory.docked = docked;
+  memory.sided = sided;
+  return start;
+}
+
+/**
+ * The core is drawn above the copilot window (hero.css: window 40, core 41,
+ * launcher 42): docked, or flying to or from the dock. A flight between the
+ * hero and the side stage stays under the page like the hero's core, so the
+ * name and the compact bar stay in front of it.
+ */
+export function coreOverWindow(kind: CoreKind, memory: StageMemory): boolean {
+  return kind === "dock" || (kind === "flight" && memory.dockFlight);
+}
+
 /** One exact step of a critically damped spring toward 0: [x, v] after dt. */
 function damp(x: number, v: number, dt: number): [number, number] {
   const e = Math.exp(-FLIGHT_OMEGA * dt);
   const c = v + FLIGHT_OMEGA * x;
   return [(x + c * dt) * e, (v - FLIGHT_OMEGA * c * dt) * e];
+}
+
+/**
+ * Whether two presences draw the same: same kind and ambient, centre,
+ * radius and clip within `eps` px, elevation and every factor within 1e-4.
+ * MemoryCore skips the renderer's wake for a scroll that changes nothing
+ * (the side stage holds still while the page moves).
+ */
+export function samePresence(a: CorePresence, b: CorePresence, eps = 0.1): boolean {
+  if (a.kind !== b.kind || a.ambient !== b.ambient) return false;
+  if (Math.abs(a.cx - b.cx) > eps || Math.abs(a.cy - b.cy) > eps || Math.abs(a.r - b.r) > eps) {
+    return false;
+  }
+  if (Math.abs(a.el - b.el) > 1e-4) return false;
+  for (const f of FACTORS) if (Math.abs(a[f] - b[f]) > 1e-4) return false;
+  if (a.clip === null || b.clip === null) return a.clip === b.clip;
+  return (
+    Math.abs(a.clip.left - b.clip.left) <= eps &&
+    Math.abs(a.clip.top - b.clip.top) <= eps &&
+    Math.abs(a.clip.width - b.clip.width) <= eps &&
+    Math.abs(a.clip.height - b.clip.height) <= eps
+  );
 }
 
 function copyPresence(out: CorePresence, p: CorePresence) {
@@ -853,3 +1149,38 @@ export function answerRipples(
   const amp = ANSWER_AMP / Math.sqrt(Math.max(1, indices.length));
   return indices.map((index) => ({ index, amp }));
 }
+
+/**
+ * The hero's own id: the hero is the core's stage, not a row with a cell of
+ * its own to raise (scene-state's sectionTargets lights nothing there either).
+ */
+const HERO_HOME = "top";
+
+/**
+ * The home (an element id on the reading line, reading-line.ts activeHome)
+ * whose notes the side stage raises, or null: nothing on the line, the
+ * hero, or a home no note lives at (a section's heading, a row whose note
+ * is anchored elsewhere). The row's tick follows the same answer, so a tick
+ * never shows without a raised cell.
+ */
+export function readingHome(home: string | null, anchors: readonly string[]): string | null {
+  if (!home || home === HERO_HOME || !anchors.includes(home)) return null;
+  return home;
+}
+
+/**
+ * 1 for every note that lives at the home being read (notes sharing a home
+ * rise together), 0 for the rest, in `anchors` order. It drives the
+ * renderer's hover lift, so it needs no shader channel of its own.
+ */
+export function readingTargets(home: string | null, anchors: readonly string[]): number[] {
+  const active = readingHome(home, anchors);
+  return anchors.map((anchor) => (active !== null && anchor === active ? 1 : 0));
+}
+
+/**
+ * The section's cool light in the side stage, as a share of its strength in
+ * the hero: softer, so the one raised cell stands out among its section's
+ * cells when each is only ~30px across.
+ */
+export const SIDE_SECTION_LEVEL = 0.5;

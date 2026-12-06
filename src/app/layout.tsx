@@ -3,11 +3,15 @@ import { Eczar, Hind, Schibsted_Grotesk } from "next/font/google";
 import { ChatProvider } from "@/components/chat/ChatProvider";
 import { CopilotHost } from "@/components/chat/CopilotHost";
 import { SkipToCopilot } from "@/components/chat/SkipToCopilot";
+import { VisitProvider } from "@/components/chat/VisitProvider";
+import { CompactBar } from "@/components/site/CompactBar";
 import { SiteFooter } from "@/components/site/SiteFooter";
 import { SiteHeader } from "@/components/site/SiteHeader";
 import { PORTRAIT_JPG } from "@/components/site/HexPortrait";
 import { MemoryCore } from "@/components/scene/MemoryCore";
-import { education, experience, profile } from "@/lib/knowledge";
+import { SideStage } from "@/components/scene/SideStage";
+import { identity, profile } from "@/lib/knowledge";
+import { buildPersonJsonLd } from "@/lib/person-jsonld";
 import { baseOpenGraph, siteName, siteUrl } from "@/lib/site";
 import "./globals.css";
 
@@ -54,8 +58,10 @@ export const viewport: Viewport = {
 };
 
 const title = `${profile.name} — ${profile.title}`;
-const description =
-  "Applied AI Engineer in Agra building AI for Indian languages: semantic search over 1,633 Hindi books, a learning app piloted with 570+ students. Ask his copilot.";
+// Leads with the same two parts, in the same order, as the hero and the
+// link-preview card: what he works as, then his official designation.
+// 160 characters at most, so search snippets keep the proof and the ask.
+const description = `${identity.summary} Hindi book search, a 570+ student pilot. Ask the site's copilot.`;
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -95,39 +101,7 @@ export const metadata: Metadata = {
   },
 };
 
-const personJsonLd = {
-  "@context": "https://schema.org",
-  "@type": "Person",
-  name: profile.name,
-  alternateName: profile.nameHindi,
-  jobTitle: profile.title,
-  email: `mailto:${profile.email}`,
-  url: siteUrl,
-  image: new URL(PORTRAIT_JPG, siteUrl).toString(),
-  address: {
-    "@type": "PostalAddress",
-    addressLocality: "Agra",
-    addressRegion: "Uttar Pradesh",
-    addressCountry: "IN",
-  },
-  worksFor: experience
-    .filter((role) => role.period.endsWith("Present"))
-    .map((role) => ({ "@type": "Organization", name: role.org })),
-  alumniOf: [...new Set(education.map((entry) => entry.org))].map((name) => ({
-    "@type": "EducationalOrganization",
-    name,
-  })),
-  knowsLanguage: ["en", "hi"],
-  sameAs: [profile.linkedin, profile.github],
-  knowsAbout: [
-    "Generative AI",
-    "Retrieval-Augmented Generation",
-    "AI Agents",
-    "Computer Vision",
-    "FastAPI",
-    "Multilingual and Indic AI",
-  ],
-};
+const personJsonLd = buildPersonJsonLd(siteUrl, new URL(PORTRAIT_JPG, siteUrl).toString());
 
 const websiteJsonLd = {
   "@context": "https://schema.org",
@@ -140,7 +114,7 @@ const websiteJsonLd = {
 
 // Runs before first paint so a stored theme choice never flashes. Night is
 // the default; light is only ever the visitor's own choice.
-const themeScript = `(function(){try{var t=localStorage.getItem("theme");if(t==="light"){document.documentElement.setAttribute("data-theme",t);document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.setAttribute("content","#eef1fb")})}}catch(e){}})()`;
+const themeScript = `(function(){try{var t=localStorage.getItem("theme");if(t==="light"){document.documentElement.setAttribute("data-theme",t);document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.setAttribute("content","#f5f1e8")})}}catch(e){}})()`;
 
 export default function RootLayout({
   children,
@@ -187,16 +161,25 @@ export default function RootLayout({
           <SkipToCopilot />
           <MemoryCore />
           <div className="shell">
+            {/* Laptops, home page: the fixed compact bar. Before .page (a
+                size container) so it is fixed to the viewport. */}
+            <CompactBar />
             <div className="page" id="page">
               <SiteHeader />
               {children}
               <SiteFooter />
             </div>
           </div>
+          {/* The side stage's caption and Hide control (laptops with a free
+              right gutter; renders nothing elsewhere). After the page and
+              before the launcher, as it is seen: beside the text, above the
+              launcher. Outside .page, so it is fixed to the viewport. */}
+          <SideStage />
           {/* After the page, outside the shell's stacking context: the
               floating window and its launcher sit above everything but the
               modal dialog (which is in the top layer anyway). */}
           <CopilotHost />
+          <VisitProvider />
         </ChatProvider>
       </body>
     </html>

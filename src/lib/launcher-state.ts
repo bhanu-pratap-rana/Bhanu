@@ -31,10 +31,17 @@ export function launcherView({
   open,
   busy,
   unseenAnswer,
+  cue = null,
 }: {
   open: boolean;
   busy: boolean;
   unseenAnswer: boolean;
+  /**
+   * A live visit suggestion's cue (knowledge.ts `cue`, at most 20 chars).
+   * At rest only, it becomes the label's suffix: "Ask my copilot · <cue>".
+   * The other states keep their own labels.
+   */
+  cue?: string | null;
 }): { mode: LauncherMode; name: string; label: string; description: string } {
   const mode: LauncherMode = open
     ? "open"
@@ -46,9 +53,106 @@ export function launcherView({
   return {
     mode,
     name: LAUNCHER_NAME,
-    label: LABELS[mode],
+    label: mode === "idle" && cue ? `${LAUNCHER_NAME} · ${cue}` : LABELS[mode],
     description: DESCRIPTIONS[mode],
   };
+}
+
+/** The ids of the launcher's two descriptions (CopilotLauncher renders both). */
+export const LAUNCHER_STATE_ID = "copilot-launcher-state";
+export const LAUNCHER_VISIT_ID = "copilot-launcher-visit";
+
+/**
+ * The launcher's aria-describedby: the state ("Answering now.") and, while a
+ * visit suggestion is live, the suggestion. Joined, so neither replaces the
+ * other; undefined when there is nothing to say.
+ */
+export function launcherDescribedBy({
+  state,
+  visit,
+}: {
+  state: boolean;
+  visit: boolean;
+}): string | undefined {
+  const ids = [state ? LAUNCHER_STATE_ID : "", visit ? LAUNCHER_VISIT_ID : ""].filter(Boolean);
+  return ids.length ? ids.join(" ") : undefined;
+}
+
+/**
+ * Whether pressing the launcher fills the suggestion into the field: with
+ * the label, or when a thread hides the starters. The dot with no thread
+ * leaves it to the panel's "From your visit" starter instead.
+ */
+export function visitPrefills(show: "label" | "dot", hasThread: boolean): boolean {
+  return show === "label" || hasThread;
+}
+
+/**
+ * A live suggestion in words, read after the launcher's name. `prefills`
+ * (visitPrefills): what the press will do with it, so it promises nothing
+ * the click does not.
+ */
+export function visitDescription(prompt: string, prefills: boolean): string {
+  const then = prefills
+    ? "Opens with the question ready to send."
+    : "It waits among the suggested questions when the copilot opens.";
+  return `Suggested from what you are reading: ${prompt} ${then}`;
+}
+
+/**
+ * How far into the hex box the capsule's square right end reaches, as a
+ * share of the box (copilot-window.css --launcher-tuck).
+ */
+export const LAUNCHER_TUCK = 0.3;
+/** Clear space kept between the capsule's left end and the text column. */
+export const SUGGESTION_CLEARANCE_PX = 16;
+
+/**
+ * Whether the capsule, grown by the suggestion's suffix, still ends clear of
+ * the text column (the 64rem .measure). `hexLeft` and `hexWidth` are the
+ * launcher button's box, `chipWidth` the capsule's laid-out width now and
+ * `suffixWidth` the extra text's. At most laptop widths under about 1600px
+ * it does not: the launcher then shows the dot instead, so the label never
+ * runs over the text the visitor is reading.
+ */
+export function suggestionFits({
+  hexLeft,
+  hexWidth,
+  chipWidth,
+  suffixWidth,
+  measureRight,
+}: {
+  hexLeft: number;
+  hexWidth: number;
+  chipWidth: number;
+  suffixWidth: number;
+  measureRight: number;
+}): boolean {
+  const values = [hexLeft, hexWidth, chipWidth, suffixWidth, measureRight];
+  if (!values.every(Number.isFinite) || hexWidth <= 0) return false;
+  const left = hexLeft + hexWidth * LAUNCHER_TUCK - chipWidth - suffixWidth;
+  return left >= measureRight + SUGGESTION_CLEARANCE_PX;
+}
+
+/**
+ * How a live suggestion shows: the capsule label on a laptop with room for
+ * it, otherwise a dot on the hex (phones never show a label: the copilot's
+ * "From your visit" starter carries it). Only at rest: every other state
+ * says something more important.
+ */
+export function visitShow({
+  live,
+  mode,
+  compact,
+  fits,
+}: {
+  live: boolean;
+  mode: LauncherMode;
+  compact: boolean;
+  fits: boolean;
+}): "label" | "dot" | "none" {
+  if (!live || mode !== "idle") return "none";
+  return !compact && fits ? "label" : "dot";
 }
 
 /**

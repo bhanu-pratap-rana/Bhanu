@@ -52,6 +52,7 @@ export const sectionLinks: readonly { href: `/#${(typeof pageSectionIds)[number]
   { href: "/#skills", label: "Skills" },
   { href: "/#publications", label: "Publications" },
   { href: "/#background", label: "Background" },
+  { href: "/#how", label: "How it works" },
 ];
 
 // Unlisted projects have no row of their own on the home page; they appear

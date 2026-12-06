@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { AskButton } from "@/components/chat/AskButton";
 import { PulledMark } from "@/components/chat/PulledMark";
+import { firstPerson } from "@/components/sections/display";
+import { PipelineDiagram } from "@/components/sections/PipelineDiagram";
 import { ProjectCover, ProjectThumb } from "@/components/sections/ProjectMedia";
 import {
   getProjectDetail,
@@ -11,21 +13,19 @@ import {
 import { coverMedia, projectLinks, thumbMedia } from "@/lib/project-media";
 
 // The featured projects carry the full entry; the shorter list below them
-// keeps only what a scan needs (notes live on the detail page, and the
-// copilot's own entry points are always on screen), so it reads as a list,
-// not a wall.
+// ("More work") keeps only what a scan needs (notes live on the detail
+// page). Both tiers sit on the same 15rem + 46rem grid in the same display
+// face, a size step apart, with the same links in the same order (preview,
+// code, details, ask), so the second list reads as a smaller sibling.
 type Variant = "featured" | "compact";
 
-function ProjectLinks({
-  project,
-  variant,
-}: Readonly<{ project: Project; variant: Variant }>) {
+function ProjectLinks({ project }: Readonly<{ project: Project }>) {
   const prompt =
     getProjectDetail(project)?.prompt ?? `Tell me about ${project.name}.`;
 
   // Live app -> demo -> code -> details -> ask (src/lib/project-media.ts).
   return (
-    <ul className="mt-2 flex flex-wrap items-center gap-x-5 text-[16px]">
+    <ul className="mt-2 flex flex-wrap items-center gap-x-5 text-list">
       {projectLinks(project).map((link) => (
         <li key={link.kind}>
           {link.external ? (
@@ -49,16 +49,14 @@ function ProjectLinks({
           )}
         </li>
       ))}
-      {variant === "featured" ? (
-        <li>
-          <AskButton
-            question={prompt}
-            label={`Ask the copilot about ${project.name}`}
-          >
-            <span className="link">Ask the copilot</span>
-          </AskButton>
-        </li>
-      ) : null}
+      <li>
+        <AskButton
+          question={prompt}
+          label={`Ask the copilot about ${project.name}`}
+        >
+          <span className="link">Ask the copilot</span>
+        </AskButton>
+      </li>
     </ul>
   );
 }
@@ -70,14 +68,15 @@ function Body({
   return (
     <>
       <p>{project.summary}</p>
-      <p className="mt-2 text-[15px] text-muted">{project.stack.join(", ")}</p>
+      <p className="mt-2 text-meta text-muted">{project.stack.join(", ")}</p>
       {/* A card keeps a note only when it qualifies a link the card shows
           (e.g. "the hosted link shows the interface only"); every other
           caveat lives on the detail page. */}
       {variant === "featured" && project.note && (project.demoUrl || project.liveUrl) ? (
-        <p className="mt-2 text-[15px] text-muted">{project.note}</p>
+        <p className="mt-2 text-meta text-muted">{project.note}</p>
       ) : null}
-      <ProjectLinks project={project} variant={variant} />
+      {project.pipeline ? <PipelineDiagram steps={project.pipeline} /> : null}
+      <ProjectLinks project={project} />
     </>
   );
 }
@@ -88,27 +87,47 @@ function Cover({ project }: Readonly<{ project: Project }>) {
   return media ? <ProjectCover media={media} projectName={project.name} /> : null;
 }
 
-/** A listed project's row; a 64px thumbnail beside it only when it has media. */
-function CompactRow({ project }: Readonly<{ project: Project }>) {
-  const body = (
+/** The title column: name and where the work was done (first person). */
+function TitleColumn({
+  project,
+  variant,
+}: Readonly<{ project: Project; variant: Variant }>) {
+  return (
     <>
-      <h3 className="text-[20px] font-semibold leading-[1.25]">
+      <h3
+        className={
+          variant === "featured" ? "display text-display-m" : "display text-title-display"
+        }
+      >
         {project.name}
         <PulledMark ids={[project.kbId]} />
       </h3>
-      <p className="mb-2 text-[15px] text-muted">{project.attribution}</p>
-      <Body project={project} variant="compact" />
+      <p className="mt-2 text-balance text-meta leading-[1.4] text-muted max-md:mb-3">
+        {firstPerson(project.attribution)}
+      </p>
     </>
   );
+}
+
+/** A listed project's row; a 64px thumbnail beside its title only when it has media. */
+function CompactRow({ project }: Readonly<{ project: Project }>) {
   const thumb = thumbMedia(project);
-  if (!thumb) return body;
   return (
-    <div className="flex items-start gap-4">
-      <ProjectThumb media={thumb} />
-      <div className="min-w-0 flex-1">{body}</div>
-    </div>
+    <>
+      <div className={thumb ? "flex items-start gap-4" : undefined}>
+        {thumb ? <ProjectThumb media={thumb} /> : null}
+        <div className="min-w-0 flex-1">
+          <TitleColumn project={project} variant="compact" />
+        </div>
+      </div>
+      <div>
+        <Body project={project} variant="compact" />
+      </div>
+    </>
   );
 }
+
+const ROW_GRID = "md:grid md:grid-cols-[15rem_minmax(0,46rem)] md:gap-8";
 
 export function Work() {
   const listed = projects.filter((project) => project.listed);
@@ -127,17 +146,11 @@ export function Work() {
             key={project.slug}
             id={`work-${project.slug}`}
             tabIndex={-1}
-            className="scroll-mt-4 border-t border-hairline py-6 first:border-t-0 first:pt-0 md:grid md:grid-cols-[15rem_minmax(0,46rem)] md:gap-8"
+            className={`border-t border-hairline py-6 first:border-t-0 first:pt-0 ${ROW_GRID}`}
           >
             <div>
               <Cover project={project} />
-              <h3 className="display text-[32px]">
-                {project.name}
-                <PulledMark ids={[project.kbId]} />
-              </h3>
-              <p className="mt-2 text-balance text-[15px] leading-[1.4] text-muted max-md:mb-3">
-                {project.attribution}
-              </p>
+              <TitleColumn project={project} variant="featured" />
             </div>
             <div>
               <Body project={project} variant="featured" />
@@ -146,20 +159,29 @@ export function Work() {
         ))}
       </ul>
 
-      <ul className="border-t border-hairline">
-        {rest.map((project) => (
-          <li
-            key={project.slug}
-            id={`work-${project.slug}`}
-            tabIndex={-1}
-            className="scroll-mt-4 border-b border-hairline py-5"
-          >
-            <CompactRow project={project} />
-          </li>
-        ))}
-      </ul>
+      {rest.length > 0 ? (
+        <>
+          {/* A label for the list, not a heading: the rows keep their h3s
+              beside the featured ones. */}
+          <p id="work-more-title" className="subhead mt-6">
+            More work
+          </p>
+          <ul aria-labelledby="work-more-title">
+            {rest.map((project) => (
+              <li
+                key={project.slug}
+                id={`work-${project.slug}`}
+                tabIndex={-1}
+                className={`border-b border-hairline py-5 ${ROW_GRID}`}
+              >
+                <CompactRow project={project} />
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
 
-      <p id="work-more" tabIndex={-1} className="mt-5 scroll-mt-4 text-[16px] text-muted">
+      <p id="work-more" tabIndex={-1} className="mt-5 text-list text-muted">
         Smaller public work:{" "}
         {moreWork.map((item, index) => (
           <span key={item.href}>

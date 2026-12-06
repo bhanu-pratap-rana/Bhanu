@@ -44,6 +44,19 @@ export function glyphFromGlow(glow: ArrayLike<number>): number[] {
   return cells;
 }
 
+/**
+ * The launcher's glyph with its centre as the visit cell: lit (1) only while
+ * a visit suggestion is live, dark otherwise; the six ring cells keep
+ * mirroring the core exactly as glyphFromGlow folded them (so the hand-off
+ * from the hero's button matches on all six). `visit` undefined: no visit
+ * cell, the glyph as given (the hero's button).
+ */
+export function glyphWithVisit(cells: ArrayLike<number>, visit: boolean | undefined): number[] {
+  const out = Array.from({ length: GLYPH_CELLS }, (_, i) => clamp01(cells[i] ?? 0));
+  if (visit !== undefined) out[0] = visit ? 1 : 0;
+  return out;
+}
+
 function clamp01(n: number): number {
   return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0;
 }
